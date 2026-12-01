@@ -337,12 +337,12 @@ class Planner:
                 )
             steps.append(_step("raise", f"Raise the cup straight up until it is clear of the {name}.", index, item))
             steps.append(_step("tilt", f"Tilt the cover to the park angle now that it is clear of the {name}.", index, item))
-        steps.append(_step("park", "Rest at the park pose with the cover at its dry-run park angle."))
+        steps.append(_step("park", "Lift the arm clear, then rest. Do not swing the cup down into the table."))
         names = _join(item["name"] for item in resolved)
         titled = f"{names[0].upper()}{names[1:]}"
         summary = (
             f"{titled} stays on the table. Cylinder mode will cover it and sample the air inside, "
-            "then raise and park. It will not be picked up."
+            "then raise the cup and rest. The return lifts clear of the table. It will not be picked up."
         )
         if place and destination and not put_back:
             summary += f" The request asked to put it on the {destination}. Cylinder mode leaves it where it is."
@@ -963,7 +963,7 @@ def _final_state(resolved, smell, place, destination, put_back) -> str:
         name = item["name"]
         where = item.get("zone") or "table"
         sentences.append(f"The {name} stays on the {where}.")
-    sentences.append("The arm parks with the cover at the dry-run park angle.")
+    sentences.append("The arm rests with the cover at the dry-run park angle, after lifting clear of the table.")
     return " ".join(sentences)
 
 

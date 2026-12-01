@@ -75,16 +75,16 @@ workspace:
   y_max: 140
   zone_radius_mm: 40
   # Shoulder must sit in this band before the base is allowed to rotate.
-  transit_shoulder: 75
-  clearance_shoulder_min: 40
-  clearance_shoulder_max: 115
+  transit_shoulder: 30
+  clearance_shoulder_min: 0
+  clearance_shoulder_max: 70
   # Starter collision rule: a low elbow combined with a dropped shoulder is rejected.
   forbidden_elbow_below: 35
-  forbidden_shoulder_above: 140
+  forbidden_shoulder_above: 95
 
 joints:
   base: {min: 0, max: 180}
-  shoulder: {min: 15, max: 165}
+  shoulder: {min: 0, max: 120}
   elbow: {min: 0, max: 180}
   wrist_vertical: {min: 0, max: 180}
   wrist_rotation: {min: 0, max: 180}
@@ -136,33 +136,33 @@ poses:
   # Same fold the Uno runs on reset. The cover parks sideways at servo 73°.
   park:
     base: 90
-    shoulder: 45
+    shoulder: 0
     elbow: 180
     wrist_vertical: 180
     wrist_rotation: 90
   # Same fold as park. Opening the elbow points the twin at the sky, so smell is read in place.
   sample:
     base: 90
-    shoulder: 50
+    shoulder: 5
     elbow: 180
     wrist_vertical: 165
     wrist_rotation: 90
   scan:
     - name: left
       base: 125
-      shoulder: 70
+      shoulder: 25
       elbow: 105
       wrist_vertical: 80
       wrist_rotation: 90
     - name: center
       base: 90
-      shoulder: 65
+      shoulder: 20
       elbow: 110
       wrist_vertical: 75
       wrist_rotation: 90
     - name: right
       base: 55
-      shoulder: 70
+      shoulder: 25
       elbow: 105
       wrist_vertical: 80
       wrist_rotation: 90
@@ -172,43 +172,43 @@ zones:
     x: 170
     y: 110
     reachable: true
-    approach: {base: 125, shoulder: 130, elbow: 138, wrist_vertical: 40, wrist_rotation: 90}
-    grasp: {base: 125, shoulder: 110, elbow: 82, wrist_vertical: 70, wrist_rotation: 90}
+    approach: {base: 125, shoulder: 85, elbow: 138, wrist_vertical: 40, wrist_rotation: 90}
+    grasp: {base: 125, shoulder: 65, elbow: 82, wrist_vertical: 70, wrist_rotation: 90}
     # Cup already mouth-down. The rim drops straight down to this pose. Reteach it; do not drive the rim into the table.
-    cover: {base: 125, shoulder: 165, elbow: 140, wrist_vertical: 3, wrist_rotation: 90}
-    lift: {base: 125, shoulder: 70, elbow: 108, wrist_vertical: 80, wrist_rotation: 90}
+    cover: {base: 125, shoulder: 120, elbow: 160, wrist_vertical: 0, wrist_rotation: 90}
+    lift: {base: 125, shoulder: 25, elbow: 108, wrist_vertical: 80, wrist_rotation: 90}
   center:
     x: 170
     y: 0
     reachable: true
-    approach: {base: 90, shoulder: 130, elbow: 138, wrist_vertical: 40, wrist_rotation: 90}
-    grasp: {base: 90, shoulder: 112, elbow: 80, wrist_vertical: 68, wrist_rotation: 90}
-    cover: {base: 90, shoulder: 165, elbow: 140, wrist_vertical: 3, wrist_rotation: 90}
-    lift: {base: 90, shoulder: 68, elbow: 108, wrist_vertical: 78, wrist_rotation: 90}
+    approach: {base: 90, shoulder: 85, elbow: 138, wrist_vertical: 40, wrist_rotation: 90}
+    grasp: {base: 90, shoulder: 67, elbow: 80, wrist_vertical: 68, wrist_rotation: 90}
+    cover: {base: 90, shoulder: 120, elbow: 160, wrist_vertical: 0, wrist_rotation: 90}
+    lift: {base: 90, shoulder: 23, elbow: 108, wrist_vertical: 78, wrist_rotation: 90}
   right:
     x: 170
     y: -110
     reachable: true
-    approach: {base: 55, shoulder: 130, elbow: 138, wrist_vertical: 40, wrist_rotation: 90}
-    grasp: {base: 55, shoulder: 110, elbow: 82, wrist_vertical: 70, wrist_rotation: 90}
-    cover: {base: 55, shoulder: 165, elbow: 140, wrist_vertical: 3, wrist_rotation: 90}
-    lift: {base: 55, shoulder: 70, elbow: 108, wrist_vertical: 80, wrist_rotation: 90}
+    approach: {base: 55, shoulder: 85, elbow: 138, wrist_vertical: 40, wrist_rotation: 90}
+    grasp: {base: 55, shoulder: 65, elbow: 82, wrist_vertical: 70, wrist_rotation: 90}
+    cover: {base: 55, shoulder: 120, elbow: 160, wrist_vertical: 0, wrist_rotation: 90}
+    lift: {base: 55, shoulder: 25, elbow: 108, wrist_vertical: 80, wrist_rotation: 90}
   front:
     x: 245
     y: 0
     reachable: true
-    approach: {base: 90, shoulder: 130, elbow: 138, wrist_vertical: 40, wrist_rotation: 90}
-    grasp: {base: 90, shoulder: 108, elbow: 90, wrist_vertical: 72, wrist_rotation: 90}
-    cover: {base: 90, shoulder: 165, elbow: 140, wrist_vertical: 3, wrist_rotation: 90}
-    lift: {base: 90, shoulder: 64, elbow: 114, wrist_vertical: 76, wrist_rotation: 90}
+    approach: {base: 90, shoulder: 85, elbow: 138, wrist_vertical: 40, wrist_rotation: 90}
+    grasp: {base: 90, shoulder: 63, elbow: 90, wrist_vertical: 72, wrist_rotation: 90}
+    cover: {base: 90, shoulder: 120, elbow: 160, wrist_vertical: 0, wrist_rotation: 90}
+    lift: {base: 90, shoulder: 19, elbow: 114, wrist_vertical: 76, wrist_rotation: 90}
   far:
     x: 340
     y: 0
     reachable: false
-    approach: {base: 90, shoulder: 130, elbow: 138, wrist_vertical: 40, wrist_rotation: 90}
-    grasp: {base: 90, shoulder: 112, elbow: 80, wrist_vertical: 68, wrist_rotation: 90}
-    cover: {base: 90, shoulder: 165, elbow: 140, wrist_vertical: 3, wrist_rotation: 90}
-    lift: {base: 90, shoulder: 68, elbow: 108, wrist_vertical: 78, wrist_rotation: 90}
+    approach: {base: 90, shoulder: 85, elbow: 138, wrist_vertical: 40, wrist_rotation: 90}
+    grasp: {base: 90, shoulder: 67, elbow: 80, wrist_vertical: 68, wrist_rotation: 90}
+    cover: {base: 90, shoulder: 120, elbow: 160, wrist_vertical: 0, wrist_rotation: 90}
+    lift: {base: 90, shoulder: 23, elbow: 108, wrist_vertical: 78, wrist_rotation: 90}
 
 # Mock scene. close_angle is the old jaw angle. It stays readable and is not used by the cover.
 objects:

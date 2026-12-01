@@ -25,7 +25,7 @@ struct Joint {
 
 const Joint joints[] = {
   {"base",           11, 0, 180,  90},
-  {"shoulder",       10, 15, 165,  45},
+  {"shoulder",       10, 0, 120,   0},
   {"elbow",           9, 0, 180, 180},
   {"wrist_vertical",  6, 0, 180, 180},
   {"wrist_rotation",  5, 0, 180,  90},

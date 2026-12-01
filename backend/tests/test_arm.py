@@ -44,22 +44,22 @@ def test_taught_poses_fit_the_starter_rules():
 
 def test_joint_limits_and_base_clearance():
     cfg = Config.load()
-    current = {**cfg.park.angles(), "cylinder": 10, "shoulder": 150}
+    current = {**cfg.park.angles(), "cylinder": 10, "shoulder": 105}
     script = compile_joint_script(
         current,
-        {"base": 120, "shoulder": 80, "elbow": 100, "wrist_vertical": 90, "wrist_rotation": 90},
+        {"base": 120, "shoulder": 35, "elbow": 100, "wrist_vertical": 90, "wrist_rotation": 90},
         10,
         cfg,
     )
-    assert script[0] == ("shoulder", 75)
+    assert script[0] == ("shoulder", 30)
     assert ("base", 120) in script
-    assert script.index(("shoulder", 75)) < script.index(("base", 120))
+    assert script.index(("shoulder", 30)) < script.index(("base", 120))
     with pytest.raises(MotionRejected):
         compile_joint_script(current, cfg.park.angles(), 5, cfg)
     with pytest.raises(MotionRejected):
         compile_joint_script(
-            {**cfg.park.angles(), "cylinder": 10, "shoulder": 150},
-            {"base": 90, "shoulder": 80, "elbow": 20, "wrist_vertical": 90, "wrist_rotation": 90},
+            {**cfg.park.angles(), "cylinder": 10, "shoulder": 105},
+            {"base": 90, "shoulder": 35, "elbow": 20, "wrist_vertical": 90, "wrist_rotation": 90},
             10,
             cfg,
         )
@@ -76,7 +76,35 @@ def test_park_folds_the_shoulder_before_returning_the_base():
         "cylinder": 71,
     }
     script = compile_joint_script(reached, cfg.park.angles(), cfg.gripper_open, cfg)
-    assert script.index(("shoulder", 45)) < script.index(("base", 90))
+    assert script.index(("shoulder", 0)) < script.index(("base", 90))
+    raised = {
+        "base": 100,
+        "shoulder": 85,
+        "elbow": 138,
+        "wrist_vertical": 40,
+        "wrist_rotation": 90,
+        "cylinder": 10,
+    }
+    script = compile_joint_script(raised, cfg.park.angles(), cfg.tool.park_servo_deg, cfg)
+    assert script.index(("shoulder", 0)) < script.index(("elbow", 180))
+    seal = {
+        "base": 100,
+        "shoulder": 120,
+        "elbow": 160,
+        "wrist_vertical": 0,
+        "wrist_rotation": 90,
+        "cylinder": 10,
+    }
+    lift = {
+        "base": 100,
+        "shoulder": 30,
+        "elbow": 180,
+        "wrist_vertical": 180,
+        "wrist_rotation": 90,
+    }
+    lifting = compile_joint_script(seal, lift, cfg.tool.sample_servo_deg, cfg)
+    assert lifting[0] == ("shoulder", 30)
+    assert lifting.index(("shoulder", 30)) < lifting.index(("wrist_vertical", 180))
 
 
 def test_image_coordinate_without_calibration_is_not_a_pose():
@@ -151,12 +179,12 @@ def test_stop_acks_and_timeout_is_not_replayed():
         ctrl._link.sim.stall_next = True
         stalled = ctrl.jog("shoulder", 10)
         assert stalled.uncertain
-        assert ctrl.command_log.count("shoulder rotate 55") == 1
+        assert ctrl.command_log.count("shoulder rotate 10") == 1
         refused = ctrl.jog("shoulder", 10)
         assert refused.ok is False
-        assert ctrl.command_log.count("shoulder rotate 55") == 1
+        assert ctrl.command_log.count("shoulder rotate 10") == 1
         ctrl.stop()
-        assert ctrl.command_log.count("shoulder rotate 55") == 1
+        assert ctrl.command_log.count("shoulder rotate 10") == 1
         synced = ctrl.sync_status()
         assert synced.ok
 
@@ -371,7 +399,7 @@ def test_an_image_target_is_aimed_within_joint_limits():
         client.post("/api/run")
         state = wait_mission(client)
         commands = " ".join(_commands(client))
-        assert "cylinder rotate 73" in commands
+        assert "too far" in state["mission"]["error"]
         assert "cylinder rotate 48" not in commands
         assert state["mission"]["outcome"] != "skipped"
 
@@ -704,8 +732,8 @@ def test_the_arm_follows_when_the_object_moves_during_the_reach():
         if base is not None and base <= 50:
             shifted["on"] = True
         if shifted["on"]:
-            return {"base": 130, "shoulder": 100, "elbow": 92, "wrist_vertical": 70, "wrist_rotation": 90}
-        return {"base": 40, "shoulder": 158, "elbow": 62, "wrist_vertical": 85, "wrist_rotation": 90}
+            return {"base": 130, "shoulder": 55, "elbow": 92, "wrist_vertical": 70, "wrist_rotation": 90}
+        return {"base": 40, "shoulder": 113, "elbow": 62, "wrist_vertical": 85, "wrist_rotation": 90}
 
     try:
         result = motion.move_pose(follow(), cfg.gripper_open, follow=follow)
@@ -715,6 +743,43 @@ def test_the_arm_follows_when_the_object_moves_during_the_reach():
         assert "base rotate 130" in motion.command_log
     finally:
         motion.shutdown()
+
+
+def test_a_one_degree_heading_change_does_not_pump_the_shoulder():
+    cfg = fast_config()
+    cfg.mode = "armed"
+    cfg.sim_joint_s = 0.01
+    ctrl = MotionController(cfg)
+    ctrl.start()
+    hover = {
+        "base": 134,
+        "shoulder": 85,
+        "elbow": 138,
+        "wrist_vertical": 40,
+        "wrist_rotation": 90,
+    }
+    try:
+        ctrl.connect("mock://braccio", confirm_reset=True)
+        arrived = ctrl.move_pose(hover, cfg.tool.park_servo_deg)
+        assert arrived.ok
+        assert "shoulder rotate 30" not in ctrl.command_log
+        before = len(ctrl.command_log)
+
+        held = ctrl.move_pose(lambda: {**hover, "base": 135}, cfg.tool.park_servo_deg, follow=lambda: {**hover, "base": 135})
+        assert held.ok
+        nudge = ctrl.command_log[before:]
+        assert "shoulder rotate 30" not in nudge
+        assert "shoulder rotate 85" not in nudge
+
+        turned = ctrl.move_pose(lambda: {**hover, "base": 100}, cfg.tool.park_servo_deg, follow=lambda: {**hover, "base": 100})
+        assert turned.ok
+        swing = ctrl.command_log[before + len(nudge):]
+        assert swing.count("shoulder rotate 30") == 1
+        assert swing.index("shoulder rotate 30") < swing.index("base rotate 100")
+        assert swing.count("shoulder rotate 85") == 1
+        assert swing.index("base rotate 100") < swing.index("shoulder rotate 85")
+    finally:
+        ctrl.shutdown()
 
 
 def test_the_arm_aims_at_the_object_wherever_it_sits_in_the_photo():
@@ -761,7 +826,7 @@ def test_the_arm_aims_at_the_object_wherever_it_sits_in_the_photo():
     # Elbow stays folded so the gripper hangs toward the table, not the sky.
     for pose in (near, far):
         assert pose["elbow"] >= 150
-        assert 40 <= pose["shoulder"] <= 140
+        assert 0 <= pose["shoulder"] <= 95
     # A tall bottle and a short one with the same base stand at the same distance.
     short = aim_from_bbox([280, 300, 60, 40], cfg)["grasp"]["shoulder"]
     tall = aim_from_bbox([280, 180, 60, 160], cfg)["grasp"]["shoulder"]

@@ -12,7 +12,7 @@ const MODEL_ROOT = "/models/braccio/stl";
 /** Braccio.Begin() / config poses.park — C-shaped rest from the reference photo. */
 const PARK: Record<JointName, number> = {
   base: 90,
-  shoulder: 45,
+  shoulder: 0,
   elbow: 180,
   wrist_vertical: 180,
   wrist_rotation: 90,

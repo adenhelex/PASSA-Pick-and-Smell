@@ -11,6 +11,7 @@ from app.config import ARM_JOINTS, Config
 from app.cover import (
     JAW_TOOLS,
     apply_mouth_offset,
+    apply_move_scale,
     cover_pose_at_distance,
     cover_still_low,
     descent_block,
@@ -1128,14 +1129,25 @@ class Mission:
         return pose, "vertical covering pose. Surface height is not calibrated"
 
     def _arm_pose(self, bound: dict, kind: str) -> dict:
-        if kind in {"approach", "align", "raise", "lower"}:
+        if kind == "raise":
+            # Lift the shoulder before the wrist moves. Moving the wrist while the
+            # shoulder is still at the seal drives the cup down into the table.
+            low_pose = self._arm_pose(bound, "lower")
+            lifted = dict(low_pose)
+            lifted["shoulder"] = float(self.cfg.transit_shoulder)
+            lifted["elbow"] = float(self.cfg.park.elbow)
+            lifted["wrist_vertical"] = float(self.cfg.park.wrist_vertical)
+            return lifted
+        if kind in {"approach", "align", "lower"}:
             low = kind == "lower"
             if not bound.get("zone"):
                 point = target_point_mm(bound, self.cfg)
                 if point is not None:
                     distance = math.hypot(point[0], point[1])
-                    return cover_pose_at_distance(self._heading(bound), distance, low, self.cfg)
-            return apply_mouth_offset(vertical_cover_pose(self._heading(bound), low=low), self.cfg)
+                    pose = cover_pose_at_distance(self._heading(bound), distance, low, self.cfg)
+                    return apply_move_scale(pose, bound, self.cfg)
+            pose = apply_mouth_offset(vertical_cover_pose(self._heading(bound), low=low), self.cfg)
+            return apply_move_scale(pose, bound, self.cfg)
         source = {"align": "approach", "raise": "approach"}.get(kind, kind)
         aim = bound.get("aim") or {}
         if source in aim:

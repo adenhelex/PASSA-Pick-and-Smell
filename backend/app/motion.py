@@ -32,7 +32,7 @@ def parse_status(line: str) -> dict[str, float] | None:
 # Servo M6 is the cylinder. 73 parks the cup sideways.
 FIRMWARE_HOME = {
     "base": 90,
-    "shoulder": 45,
+    "shoulder": 0,
     "elbow": 180,
     "wrist_vertical": 180,
     "wrist_rotation": 90,
@@ -40,7 +40,7 @@ FIRMWARE_HOME = {
 }
 FIRMWARE_LIMITS = {
     "base": (0, 180),
-    "shoulder": (15, 165),
+    "shoulder": (0, 120),
     "elbow": (0, 180),
     "wrist_vertical": (0, 180),
     "wrist_rotation": (0, 180),
@@ -634,6 +634,10 @@ class MotionController:
             if follow is not None:
                 current = self._current()
                 script = [(joint, angle) for joint, angle in script if abs(current[joint] - angle) >= 3]
+                # A base change under 3° is dropped above. The clearance fold would
+                # then run with no base command left, so the shoulder goes to the
+                # transit angle and straight back. That is the up-down repeat.
+                script = self._drop_idle_clearance_fold(script, float(target["shoulder"]))
             if not script:
                 detail = "Already at that pose." if not sent else "Pose reached."
                 return MoveResult(ok=True, detail=detail, commands=sent)
@@ -649,6 +653,29 @@ class MotionController:
             if follow is None:
                 return MoveResult(ok=True, detail="Pose reached.", commands=sent)
         return MoveResult(ok=True, detail="Pose reached.", commands=sent)
+
+    def _drop_idle_clearance_fold(
+        self,
+        script: list[tuple[str, int]],
+        target_shoulder: float,
+    ) -> list[tuple[str, int]]:
+        """Drop a shoulder fold that is not clearing a base turn.
+
+        Live aim jitters the heading by a degree or two. That still asks the
+        shoulder to fold into the clearance band, then the small base command
+        is discarded, and the shoulder is sent back out. The arm pumps up and
+        down. Keep the fold only when a base command is still in the script.
+        """
+        if not script or any(joint == "base" for joint, _angle in script):
+            return script
+        transit = int(round(self.cfg.transit_shoulder))
+        if int(round(target_shoulder)) == transit:
+            return script
+        return [
+            (joint, angle)
+            for joint, angle in script
+            if not (joint == "shoulder" and angle == transit)
+        ]
 
     def _track_live(self, follow, gripper: float, slow: bool) -> MoveResult:
         """Move every joint together toward the latest aim, at the pose rate.

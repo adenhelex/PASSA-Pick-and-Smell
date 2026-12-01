@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 
 from app.config import CoverTool, Config
-from app.geometry import _clamp_pose, image_table_point
+from app.geometry import _clamp_pose, image_table_point, move_scale_delta
 
 # Design assembly, millimetres, wrist-mesh vertex frame.
 COVER_PIVOT_MM = (-6.0, 40.5, 47.0)
@@ -29,15 +29,17 @@ JAW_TOOLS = frozenset({"grasp", "lift", "place"})
 # the cup, not the wrist, on the target heading.
 SEAL_BASE_OFFSET = 10.0
 COVER_HOVER_JOINTS = {
-    "shoulder": 130.0,
+    "shoulder": 85.0,
     "elbow": 138.0,
     "wrist_vertical": 40.0,
     "wrist_rotation": 90.0,
 }
+# The flat model pose (shoulder 165, elbow 140, wrist 3) left the real cup in the air.
+# Elbow 160 and wrist 0 keep the opening facing the table and drop the rim onto it.
 COVER_LOW_JOINTS = {
-    "shoulder": 165.0,
-    "elbow": 140.0,
-    "wrist_vertical": 3.0,
+    "shoulder": 120.0,
+    "elbow": 160.0,
+    "wrist_vertical": 0.0,
     "wrist_rotation": 90.0,
 }
 
@@ -199,7 +201,6 @@ def _z_up():
 
 
 _Z_UP = _z_up()
-_REACH_GRID: list[tuple] | None = None
 
 
 def _mouth_metrics(shoulder: float, elbow: float, wrist: float, tilt: float = -38.0):
@@ -237,11 +238,7 @@ def _mouth_metrics(shoulder: float, elbow: float, wrist: float, tilt: float = -3
 
 
 def mouth_reach_mm(tool: CoverTool | None = None) -> float:
-    """Distance from the base to the mouth center at the fully extended seal.
-
-    Same joint chain as the twin. The shoulder is on its upper limit there.
-    Closer targets use other joint angles inside the same limits.
-    """
+    """Distance from the base to the mouth center when the rim lies flat on the table."""
     tilt = -38.0 if tool is None else tool.design_tilt_at_sample_deg
     radius, *_rest = _mouth_metrics(
         COVER_LOW_JOINTS["shoulder"],
@@ -252,60 +249,35 @@ def mouth_reach_mm(tool: CoverTool | None = None) -> float:
     return radius
 
 
-def _reach_grid() -> list[tuple]:
-    """Legal sample-tilt poses whose opening still faces mostly downward."""
-    global _REACH_GRID
-    if _REACH_GRID is not None:
-        return _REACH_GRID
-    rows = []
-    samples = [
-        (shoulder, elbow, wrist)
-        for shoulder in range(35, 166, 5)
-        for elbow in range(40, 181, 5)
-        for wrist in range(0, 181, 5)
-    ]
-    samples.append((
-        int(COVER_LOW_JOINTS["shoulder"]),
-        int(COVER_LOW_JOINTS["elbow"]),
-        int(COVER_LOW_JOINTS["wrist_vertical"]),
-    ))
-    for shoulder, elbow, wrist in samples:
-        if elbow < 35 and shoulder > 140:
-            continue
-        radius, low, span, down = _mouth_metrics(shoulder, elbow, wrist)
-        if low < -3 or down > -0.55:
-            continue
-        rows.append((radius, low, span, down, float(shoulder), float(elbow), float(wrist)))
-    _REACH_GRID = rows
-    return rows
-
-
 def joints_for_reach(distance_mm: float, low: bool) -> dict[str, float]:
-    """Shoulder, elbow, and wrist that put the mouth near this distance.
+    """Joints that keep the mouth level. The low pose lays the rim on the table.
 
-    The low pose sets the rim against the table. The hover pose holds it about
-    110 mm up at the same distance. Both stay inside the joint limits.
+    Cylinder sample is fixed at 10°, which is design tilt -38°. Shoulder 165,
+    elbow 160, and wrist 0 point the opening at the table and set the rim on it.
+    The hover pose holds the same opening clear of the table. After sampling,
+    the arm returns there and stays. It does not fold back down.
     """
-    goal_height = 0.0 if low else 110.0
-    best = None
-    for radius, height, span, down, shoulder, elbow, wrist in _reach_grid():
-        score = (
-            abs(radius - distance_mm) * 4
-            + abs(height - goal_height) * 1.2
-            + span * 0.08
-            + (down + 1) * 90
-        )
-        if height < -1:
-            score += 30 * (-1 - height)
-        if best is None or score < best[0]:
-            best = (score, shoulder, elbow, wrist)
-    _score, shoulder, elbow, wrist = best
-    return {
-        "shoulder": shoulder,
-        "elbow": elbow,
-        "wrist_vertical": wrist,
-        "wrist_rotation": COVER_LOW_JOINTS["wrist_rotation"],
-    }
+    del distance_mm
+    return dict(COVER_LOW_JOINTS if low else COVER_HOVER_JOINTS)
+
+
+def apply_move_scale(pose: dict, bound: dict, cfg: Config) -> dict:
+    """Apply the far/near, left/right, and up/down scales to a cover pose.
+
+    The heading from an image aim is already scaled, so only the arm joints
+    get another delta. A taught zone heading is still the 1× angle, so the
+    left/right scale is applied here.
+    """
+    delta = move_scale_delta(bound.get("bbox"), cfg)
+    if not any(delta.values()):
+        return pose
+    scaled = dict(pose)
+    if not bound.get("aim"):
+        scaled["base"] = float(scaled["base"]) + delta["base"]
+    scaled["shoulder"] = float(scaled["shoulder"]) + delta["shoulder"]
+    scaled["elbow"] = float(scaled["elbow"]) + delta["elbow"]
+    scaled["wrist_vertical"] = float(scaled["wrist_vertical"]) + delta["wrist_vertical"]
+    return _clamp_pose(scaled, cfg)
 
 
 def cover_pose_at_distance(base: float, distance_mm: float, low: bool, cfg: Config) -> dict:

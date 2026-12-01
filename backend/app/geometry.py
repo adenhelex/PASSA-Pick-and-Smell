@@ -102,6 +102,17 @@ def compile_joint_script(
     if opening:
         commit("cylinder", gripper_i)
 
+    # Returning to the folded rest used to close the elbow while the shoulder
+    # was still reached out. That swing carries the cup down into the table.
+    # Lift the shoulder first, then fold the forearm.
+    folding_up = (
+        rounded_arm["elbow"] > pose["elbow"]
+        and rounded_arm["shoulder"] < pose["shoulder"]
+        and _shoulder_clears_base(rounded_arm["shoulder"], cfg)
+    )
+    if folding_up:
+        commit("shoulder", rounded_arm["shoulder"])
+
     base_delta = abs(rounded_arm["base"] - pose["base"])
     if base_delta > 0:
         transit = _round_deg(cfg.transit_shoulder)
@@ -164,17 +175,7 @@ def aim_from_bbox(bbox: list[float], cfg: Config) -> dict[str, dict[str, float]]
     nearer, so the arm folds in. Tall standing cups are aimed on the mid-body
     with the wrist hanging down so the gripper can close around the glass.
     """
-    u, v, w, h = (list(bbox) + [0, 0, 80, 80])[:4]
-    width = float(cfg.calibration.get("image_width") or 640) or 640
-    height = float(cfg.calibration.get("image_height") or 480) or 480
-    across = min(1.0, max(0.0, (float(u) + float(w) / 2) / width))
-    # Distance is where the object stands. The bottom of the box meets the
-    # table; the body of a tall cup is only where the gripper should close.
-    foot_down = min(1.0, max(0.0, (float(v) + float(h)) / height))
-    depth = _table_depth(foot_down)
-    tall = float(h) > float(w) * 1.25
-    aim_down = float(v) + float(h) * (0.38 if tall else 0.5)
-    down = min(1.0, max(0.0, aim_down / height))
+    across, down, depth = _image_axes(bbox, cfg)
     # Build the normal aim first, then multiply each movement by its scale.
     # A 10° left turn at 1.2× becomes 12°. A 10° lift at 1.2× becomes 12°.
     x_gain = _aim_gain(cfg, "aim_offset_x")
@@ -193,11 +194,11 @@ def aim_from_bbox(bbox: list[float], cfg: Config) -> dict[str, dict[str, float]]
         "wrist_rotation": 90,
     }
     approach = dict(grasp)
-    approach["shoulder"] = max(40.0, grasp["shoulder"] - 12 * x_gain)
+    approach["shoulder"] = max(0.0, grasp["shoulder"] - 12 * x_gain)
     approach["elbow"] = min(180.0, grasp["elbow"] + 5 * x_gain)
     approach["wrist_vertical"] = grasp["wrist_vertical"] - 10 * z_gain
     lift = dict(grasp)
-    lift["shoulder"] = max(40.0, grasp["shoulder"] - 18 * z_gain)
+    lift["shoulder"] = max(0.0, grasp["shoulder"] - 18 * z_gain)
     lift["elbow"] = 180
     lift["wrist_vertical"] = grasp["wrist_vertical"] - 5 * z_gain
     return {name: _clamp_pose(pose, cfg) for name, pose in (
@@ -205,6 +206,52 @@ def aim_from_bbox(bbox: list[float], cfg: Config) -> dict[str, dict[str, float]]
         ("grasp", grasp),
         ("lift", lift),
     )}
+
+
+def _image_axes(bbox: list[float], cfg: Config) -> tuple[float, float, float]:
+    """Across, vertical aim, and table depth for a box. Each is 0 to 1."""
+    u, v, w, h = (list(bbox) + [0, 0, 80, 80])[:4]
+    width = float(cfg.calibration.get("image_width") or 640) or 640
+    height = float(cfg.calibration.get("image_height") or 480) or 480
+    across = min(1.0, max(0.0, (float(u) + float(w) / 2) / width))
+    # Distance is where the object stands. The bottom of the box meets the
+    # table; the body of a tall cup is only where the gripper should close.
+    foot_down = min(1.0, max(0.0, (float(v) + float(h)) / height))
+    depth = _table_depth(foot_down)
+    tall = float(h) > float(w) * 1.25
+    aim_down = float(v) + float(h) * (0.38 if tall else 0.5)
+    down = min(1.0, max(0.0, aim_down / height))
+    return across, down, depth
+
+
+def move_scale_delta(bbox: list[float] | None, cfg: Config) -> dict[str, float]:
+    """Extra joint travel from the far/near, left/right, and up/down scales.
+
+    At 1× every delta is 0, so a taught pose stays put. Above 1× the same
+    offset from the photo grows. Far/near is measured from the bottom of the
+    photo, so an object in the middle still reaches farther.
+    """
+    zeros = {"base": 0.0, "shoulder": 0.0, "elbow": 0.0, "wrist_vertical": 0.0}
+    if not bbox or len(bbox) < 4:
+        return zeros
+    x_gain = _aim_gain(cfg, "aim_offset_x")
+    y_gain = _aim_gain(cfg, "aim_offset_y")
+    z_gain = _aim_gain(cfg, "aim_offset_z")
+    if x_gain == 1 and y_gain == 1 and z_gain == 1:
+        return zeros
+    across, down, depth = _image_axes(bbox, cfg)
+    plain = _plain_aim(across, down, depth, cfg)
+    center = _plain_aim(0.5, 0.5, 0.5, cfg)
+    nearest = _plain_aim(0.5, 1.0, 0.0, cfg)
+    return {
+        "base": (plain["base"] - center["base"]) * (y_gain - 1.0),
+        # The cover reaches out by raising the shoulder and opening the elbow.
+        # The gripper aim does the opposite, so these two deltas are flipped.
+        "shoulder": (nearest["shoulder"] - plain["shoulder"]) * (x_gain - 1.0),
+        "elbow": (nearest["elbow"] - plain["elbow"]) * (x_gain - 1.0),
+        "wrist_vertical": (plain["wrist_vertical"] - center["wrist_vertical"]) * (z_gain - 1.0)
+        - 10.0 * (z_gain - 1.0),
+    }
 
 
 def _table_depth(down: float) -> float:
@@ -254,7 +301,7 @@ def _plain_aim(across: float, down: float, depth: float, cfg: Config) -> dict[st
     aimed_across = min(1.0, max(0.0, 0.5 + (across - 0.5) * 1.4))
     return {
         "base": base_lo + aimed_across * (base_hi - base_lo),
-        "shoulder": 128 - depth * 36,
+        "shoulder": 83 - depth * 36,
         "elbow": 176 - depth * 28,
         "wrist_vertical": 170 - (0.5 - down) * 48,
         "wrist_rotation": 90,
