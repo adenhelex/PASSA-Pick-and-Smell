@@ -1,5 +1,7 @@
 # PASSA-Pick-and-Smell
 
+Version: see `VERSION`. GitHub releases use the same number with a `v` prefix (`v0.1.0`).
+
 Local dashboard and controller for the PASSA pick-and-smell robot arm. The Mac runs the camera, YOLO-World detection, and the planner. The arm is an S2 RBAE02 Braccio driven through an Arduino Uno. Motion starts in dry-run. Arming is required before any UART command is sent.
 
 ## Run

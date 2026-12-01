@@ -1,0 +1,18 @@
+---
+description: Ship PASSA code on GitHub with semantic versions
+alwaysApply: true
+---
+
+# Semantic versions
+
+The product version is the `VERSION` file, `MAJOR.MINOR.PATCH`, with no `v` prefix. GitHub tags and releases use the same number with a `v` prefix, for example `v0.1.0`.
+
+While the major version is 0, the arm interface is still changing. Start at `1.0.0` only when a flashed board and the brain are meant to stay compatible.
+
+When a change is pushed to GitHub, bump `VERSION` in the same commit and publish a GitHub release for that commit:
+
+- **PATCH** (`0.1.0` → `0.1.1`): a fix that does not change commanded motion, the serial protocol, or the dashboard contract.
+- **MINOR** (`0.1.0` → `0.2.0`): new behavior, including taught angles, cover motion, detection, or planner steps.
+- **MAJOR** (`0.1.0` → `1.0.0`, later `1.0.0` → `2.0.0`): a break that an already flashed board or an older dashboard cannot follow, such as joint limits, home angles, or UART command names.
+
+Do not move an existing tag. Do not tag screenshots, review folders, or build caches. Release notes say what changed and whether the Uno sketch must be flashed again.
