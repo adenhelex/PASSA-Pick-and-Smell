@@ -89,7 +89,9 @@ def test_servo_map_is_a_labelled_dry_run_assumption():
     assert cover_tilt_deg(cfg.tool.park_servo_deg, cfg.tool) == -63
     assert cfg.joint_limits["cylinder"] == (10, 73)
     pose = {"base": 90, "shoulder": 80, "elbow": 100, "wrist_vertical": 80, "wrist_rotation": 90}
-    assert apply_mouth_offset(pose, cfg) == pose
+    shifted = apply_mouth_offset(pose, cfg)
+    assert shifted["base"] == pose["base"] + cfg.tool.mouth_base_deg
+    assert shifted["shoulder"] == pose["shoulder"]
     cfg.tool.mouth_shoulder_deg = 4
     assert apply_mouth_offset(pose, cfg)["shoulder"] == 84
 
@@ -272,13 +274,13 @@ def test_descent_stops_at_the_taught_covering_pose_and_the_hold_defaults_to_ten_
         pose = mission._arm_pose(bound, "lower")
         cover = cfg.zones["front"].cover
         assert cover is not None
-        assert pose["base"] == 100
+        assert pose["base"] == 108
         assert pose["shoulder"] == cover.shoulder == 120
         assert pose["elbow"] == cover.elbow == 160
         assert pose["wrist_vertical"] == 0
         assert pose["wrist_rotation"] == 90
         hover = mission._arm_pose(bound, "approach")
-        assert hover["base"] == 100
+        assert hover["base"] == 108
         assert hover["shoulder"] == 85
         assert hover["elbow"] == 138
         assert mission._arm_pose(bound, "align") == hover
@@ -293,7 +295,7 @@ def test_descent_stops_at_the_taught_covering_pose_and_the_hold_defaults_to_ten_
         }
         aimed_low = mission._arm_pose(bound, "lower")
         aimed_hover = mission._arm_pose(bound, "approach")
-        assert aimed_low["base"] == aimed_hover["base"] == 80
+        assert aimed_low["base"] == aimed_hover["base"] == 88
         assert aimed_low["shoulder"] == 120 and aimed_low["elbow"] == 160
         assert aimed_hover["shoulder"] == 85 and aimed_hover["elbow"] == 138
     with client_for() as client:
@@ -333,6 +335,34 @@ def test_the_move_scale_changes_how_far_the_cover_travels():
         assert low["shoulder"] == 120
         assert low["elbow"] == 160
         assert low["wrist_vertical"] == 0
+
+
+def test_the_cylinder_offset_is_added_after_the_move_scale():
+    cfg = fast_config()
+    assert cfg.tool.mouth_base_deg == 8
+    app = create_app(cfg)
+    with TestClient(app):
+        mission = app.state.ctx.mission
+        bound = {
+            "object_id": "orange_fruit",
+            "name": "orange fruit",
+            "zone": "front",
+            "aim": None,
+            "bbox": [20, 30, 50, 70],
+            "localizable": True,
+            "table_x": 220,
+            "table_y": -80,
+        }
+
+        def gap(y_gain: float) -> float:
+            cfg.aim_offset_y = y_gain
+            cfg.tool.mouth_base_deg = 0
+            plain = mission._arm_pose(bound, "approach")["base"]
+            cfg.tool.mouth_base_deg = 8
+            shifted = mission._arm_pose(bound, "approach")["base"]
+            return shifted - plain
+
+        assert gap(0.5) == gap(1) == gap(2) == gap(3) == 8
 
 
 def test_stop_during_the_cover_hold_cancels_the_timer_and_does_not_raise():

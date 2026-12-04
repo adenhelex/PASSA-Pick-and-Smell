@@ -702,6 +702,7 @@ export default function Dashboard() {
                 src={`${BACKEND}/api/camera/stream?camera=${state?.observation.mode ?? "mock"}-${state?.observation.camera_index ?? 0}`}
                 alt="Wrist camera preview"
               />
+              <div className="crosshair" aria-hidden="true" />
               {state?.observation.items.map((item) => (
                 <button
                   key={item.id}

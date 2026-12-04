@@ -124,7 +124,8 @@ tool:
   # The rim stops at a taught covering pose. This height is unused until it is measured.
   surface_calibrated: false
   surface_z_mm: 0
-  mouth_base_deg: 0
+  # Positive turns the cup to the right. Added after the move-scale calculation.
+  mouth_base_deg: 8
   mouth_shoulder_deg: 0
   mouth_elbow_deg: 0
   mouth_wrist_vertical_deg: 0

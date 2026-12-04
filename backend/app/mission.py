@@ -943,7 +943,11 @@ class Mission:
                 "info",
                 f"The {holding[0].spec.name} is marked held from an older jaw run. Cylinder mode will not carry it.",
             )
-        return self._move(self.cfg.park.angles(), self._servo("park"), slow=False)
+        if self._cancel.is_set():
+            return "stop"
+        # The board's home pose. A shoulder command of 0° is rejected by a sketch
+        # whose minimum is still 15°, so the finished run uses home instead.
+        return self._finish_motion(self.motion.home())
 
     def _sampling_position_problem(self, bound: dict) -> str | None:
         angles = self.motion.export()["angles"]
@@ -1145,9 +1149,12 @@ class Mission:
                 if point is not None:
                     distance = math.hypot(point[0], point[1])
                     pose = cover_pose_at_distance(self._heading(bound), distance, low, self.cfg)
-                    return apply_move_scale(pose, bound, self.cfg)
-            pose = apply_mouth_offset(vertical_cover_pose(self._heading(bound), low=low), self.cfg)
-            return apply_move_scale(pose, bound, self.cfg)
+                else:
+                    pose = vertical_cover_pose(self._heading(bound), low=low)
+            else:
+                pose = vertical_cover_pose(self._heading(bound), low=low)
+            # Scale the calculated aim first. The cylinder offset is a fixed add after that.
+            return apply_mouth_offset(apply_move_scale(pose, bound, self.cfg), self.cfg)
         source = {"align": "approach", "raise": "approach"}.get(kind, kind)
         aim = bound.get("aim") or {}
         if source in aim:

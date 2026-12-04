@@ -70,9 +70,10 @@ def cover_tilt_deg(servo: float, tool: CoverTool) -> float:
 
 
 def apply_mouth_offset(pose: dict, cfg: Config) -> dict:
-    """Shift a pose so the cylinder mouth, not the old jaw, is the aim point.
+    """Add the cylinder offset after the aim and the move scale are calculated.
 
-    The default offset is zero. It is not a measured calibration.
+    The offset is a fixed number of degrees. The far/near, left/right, and
+    up/down scales do not multiply it. It is not a measured calibration.
     """
     tool = cfg.tool
     shifted = {
@@ -264,9 +265,9 @@ def joints_for_reach(distance_mm: float, low: bool) -> dict[str, float]:
 def apply_move_scale(pose: dict, bound: dict, cfg: Config) -> dict:
     """Apply the far/near, left/right, and up/down scales to a cover pose.
 
-    The heading from an image aim is already scaled, so only the arm joints
-    get another delta. A taught zone heading is still the 1× angle, so the
-    left/right scale is applied here.
+    Call this before the cylinder offset. The heading from an image aim is
+    already scaled, so only the arm joints get another delta. A taught zone
+    heading is still the 1× angle, so the left/right scale is applied here.
     """
     delta = move_scale_delta(bound.get("bbox"), cfg)
     if not any(delta.values()):
@@ -281,9 +282,12 @@ def apply_move_scale(pose: dict, bound: dict, cfg: Config) -> dict:
 
 
 def cover_pose_at_distance(base: float, distance_mm: float, low: bool, cfg: Config) -> dict:
-    """Cover pose for one distance. Only the base heading is shared with the target."""
-    pose = {"base": float(base) + SEAL_BASE_OFFSET, **joints_for_reach(distance_mm, low)}
-    return apply_mouth_offset(pose, cfg)
+    """Cover pose for one distance. Only the base heading is shared with the target.
+
+    The cylinder offset is not included. The caller adds it after the move scale.
+    """
+    del cfg
+    return {"base": float(base) + SEAL_BASE_OFFSET, **joints_for_reach(distance_mm, low)}
 
 
 def cover_reach_mm(tool: CoverTool) -> float:
