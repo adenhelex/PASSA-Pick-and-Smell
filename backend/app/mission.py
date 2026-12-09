@@ -945,9 +945,10 @@ class Mission:
             )
         if self._cancel.is_set():
             return "stop"
-        # The board's home pose. A shoulder command of 0° is rejected by a sketch
-        # whose minimum is still 15°, so the finished run uses home instead.
-        return self._finish_motion(self.motion.home())
+        # Rest at the sketch's home angles, not whatever home the flashed board
+        # still has stored. Base 90, shoulder 0, elbow 180, both wrists at
+        # their home, and the cylinder parked sideways.
+        return self._move(self.cfg.park.angles(), self._servo("park"), slow=False)
 
     def _sampling_position_problem(self, bound: dict) -> str | None:
         angles = self.motion.export()["angles"]

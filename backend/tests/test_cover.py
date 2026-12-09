@@ -181,11 +181,47 @@ def test_a_cover_run_leaves_the_object_on_the_table_and_writes_no_serial():
         assert "Simulated sampling" in text
         assert "servo stall is not used as contact" in text
         assert "Grab the orange fruit." not in text
+        assert state["robot"]["angles"]["base"] == 90
         assert state["robot"]["angles"]["shoulder"] == 0
+        assert state["robot"]["angles"]["elbow"] == 180
+        assert state["robot"]["angles"]["wrist_vertical"] == 180
+        assert state["robot"]["angles"]["wrist_rotation"] == 90
         assert state["robot"]["angles"]["cylinder"] == 73
         uart = state["robot"]["uart"]
         assert uart.index("shoulder rotate 30") < uart.index("elbow rotate 180")
         assert uart.index("shoulder rotate 30") < uart.index("wrist_vertical rotate 180")
+
+
+def test_a_finished_run_rests_at_the_sketch_home_angles():
+    cfg = fast_config()
+    cfg.mode = "armed"
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        connected = client.post("/api/serial/connect", json={"port": "mock://braccio", "confirm_reset": True})
+        assert connected.status_code == 200
+        mission = app.state.ctx.mission
+        moved = mission._move(
+            {"base": 120, "shoulder": 30, "elbow": 180, "wrist_vertical": 180, "wrist_rotation": 90},
+            cfg.tool.sample_servo_deg,
+            slow=False,
+        )
+        assert moved == "ok"
+        assert mission._park() == "ok"
+        state = client.get("/api/state").json()
+        angles = state["robot"]["angles"]
+        assert angles == {
+            "base": 90,
+            "shoulder": 0,
+            "elbow": 180,
+            "wrist_vertical": 180,
+            "wrist_rotation": 90,
+            "cylinder": 73,
+        }
+        uart = state["robot"]["uart"]
+        assert "home" not in uart
+        assert "shoulder rotate 0" in uart
+        assert "base rotate 90" in uart
+        assert "cylinder rotate 73" in uart
 
 
 def test_descent_stops_when_the_live_target_moves_and_does_not_park():
