@@ -62,7 +62,23 @@ export interface ArmState {
     items: ObservationItem[];
     frame_ts: number;
   };
-  enose: { mode: string; connected: boolean; detail: string; base_url: string };
+  enose: {
+    mode: string;
+    connected: boolean;
+    detail: string;
+    base_url: string;
+    console?: {
+      reachable: boolean;
+      state: string;
+      pump: number | null;
+      valve: string;
+      phase: string;
+      phase_time: string;
+      warmup: string;
+      channels: number[];
+      detail: string;
+    } | null;
+  };
   samples?: {
     ready: boolean;
     error: string;
@@ -119,6 +135,8 @@ export interface ArmState {
     aim_offset_y?: number;
     aim_offset_z?: number;
     sample_hold_s?: number;
+    baseline_s?: number;
+    cleanup_s?: number;
     tool?: {
       name: string;
       park_servo_deg: number;

@@ -6,7 +6,10 @@ invent a smell.
 
 from __future__ import annotations
 
+import base64
 import ipaddress
+import json
+import os
 import socket
 import threading
 import time
@@ -25,6 +28,14 @@ PATTERNS = {
     "red_block": [0.96, 1.18, 1.07, 0.84, 1.29, 0.77, 1.02, 1.14],
 }
 _LABELS = ("R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7")
+_PHASE_NAMES = {
+    "baseline": "Clean air",
+    "reference": "Clean air",
+    "sampling": "Smell",
+    "sample": "Smell",
+    "cleanup": "Clean",
+    "clearing": "Clean",
+}
 
 
 def _read_line(sock: socket.socket, timeout: float) -> str:
@@ -94,6 +105,7 @@ class ENose:
         self.connected = cfg.enose_mode == "hardware"
         self._smell_sock: socket.socket | None = None
         self._smell_seconds = 0.0
+        self._console = ConsoleWatch()
 
     def export(self) -> dict:
         if self.mode == "mock":
@@ -108,11 +120,18 @@ class ENose:
             else:
                 detail = self.last_error or "Hardware adapter configured."
             connected = self.connected and not self.last_error
+        console = None
+        if self.mode == "hardware" and self.uses_tcp():
+            address = self._tcp_address()
+            if address is not None:
+                self._console.follow(address[0])
+                console = self._console.view()
         return {
             "mode": self.mode,
             "connected": connected,
             "base_url": self.base_url,
             "detail": detail,
+            "console": console,
         }
 
     def baseline(self, cancel, immediate: bool = False) -> dict:
@@ -416,3 +435,158 @@ def _scan_enose() -> None:
         _enose_hosts = found
         _enose_error = error
         _enose_scanning = False
+
+
+def console_view(status: dict | None, sensors: dict | None, error: str = "") -> dict:
+    """The same words the e-nose console uses: IDLE, pump percent, OPEN or CLOSE."""
+    if not status:
+        return {
+            "reachable": False,
+            "state": "",
+            "pump": None,
+            "valve": "",
+            "phase": "",
+            "phase_time": "",
+            "warmup": "",
+            "channels": [],
+            "detail": error or "The e-nose console did not answer.",
+        }
+    phase = str(status.get("phase") or "")
+    prepare = status.get("prepare") if isinstance(status.get("prepare"), dict) else {}
+    warmup = ""
+    if prepare and prepare.get("running") and not prepare.get("complete"):
+        left = str(prepare.get("remaining_mmss") or "").strip()
+        warmup = f"Warming up {left}".strip()
+    channels: list[float] = []
+    if isinstance(sensors, dict):
+        try:
+            channels = [round(float(sensors[f"s{index}"]), 2) for index in range(1, 9)]
+        except (KeyError, TypeError, ValueError):
+            channels = []
+    try:
+        pump = int(status.get("pump") or 0)
+    except (TypeError, ValueError):
+        pump = 0
+    return {
+        "reachable": True,
+        "state": str(status.get("state") or "idle").upper(),
+        "pump": pump,
+        "valve": "OPEN" if status.get("valve") else "CLOSE",
+        "phase": _PHASE_NAMES.get(phase, phase),
+        "phase_time": str(status.get("phase_countdown") or "00:00"),
+        "warmup": warmup,
+        "channels": channels,
+        "detail": "",
+    }
+
+
+def _ws_payload(sock: socket.socket, buffered: bytes) -> bytes | None:
+    data = buffered
+    while True:
+        while len(data) < 2:
+            chunk = sock.recv(4096)
+            if not chunk:
+                return None
+            data += chunk
+        opcode = data[0] & 0x0F
+        header = 2
+        length = data[1] & 0x7F
+        if length == 126:
+            header = 4
+        elif length == 127:
+            header = 10
+        while len(data) < header:
+            chunk = sock.recv(4096)
+            if not chunk:
+                return None
+            data += chunk
+        if length == 126:
+            length = int.from_bytes(data[2:4], "big")
+        elif length == 127:
+            length = int.from_bytes(data[2:10], "big")
+        if length > 1_000_000:
+            return None
+        while len(data) < header + length:
+            chunk = sock.recv(65536)
+            if not chunk:
+                return None
+            data += chunk
+        if opcode == 1:
+            return data[header:header + length]
+        if opcode == 8:
+            return None
+        data = data[header + length:]
+
+
+def _ws_json(host: str, port: int, path: str, timeout: float) -> dict | None:
+    sock = socket.create_connection((host, port), timeout=timeout)
+    sock.settimeout(timeout)
+    key = base64.b64encode(os.urandom(16)).decode()
+    request = (
+        f"GET {path} HTTP/1.1\r\n"
+        f"Host: {host}:{port}\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        f"Sec-WebSocket-Key: {key}\r\n"
+        "Sec-WebSocket-Version: 13\r\n\r\n"
+    )
+    try:
+        sock.sendall(request.encode())
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = sock.recv(4096)
+            if not chunk:
+                return None
+            data += chunk
+            if len(data) > 65536:
+                return None
+        header, data = data.split(b"\r\n\r\n", 1)
+        if b" 101 " not in header.split(b"\r\n", 1)[0]:
+            return None
+        payload = _ws_payload(sock, data)
+        if payload is None:
+            return None
+        parsed = json.loads(payload)
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None
+    finally:
+        sock.close()
+    return parsed if isinstance(parsed, dict) else None
+
+
+class ConsoleWatch:
+    """Poll the e-nose console the way its own screen does, without blocking the arm."""
+
+    def __init__(self) -> None:
+        self.host = ""
+        self._lock = threading.Lock()
+        self._view = console_view(None, None, "Reading the e-nose console.")
+        self._thread: threading.Thread | None = None
+
+    def follow(self, host: str) -> None:
+        self.host = host or ""
+        if not self.host or os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self._loop, name="enose-console", daemon=True)
+        self._thread.start()
+
+    def view(self) -> dict:
+        with self._lock:
+            return dict(self._view)
+
+    def _loop(self) -> None:
+        while True:
+            host = self.host
+            if host:
+                try:
+                    # The console sends the first frame after a one-second tick.
+                    status = _ws_json(host, 8000, "/ws/status", 2.5)
+                    sensors = _ws_json(host, 8000, "/ws/sensors", 2.5) if status else None
+                    view = console_view(status, sensors)
+                except Exception:
+                    view = console_view(None, None)
+                with self._lock:
+                    self._view = view
+            time.sleep(1)

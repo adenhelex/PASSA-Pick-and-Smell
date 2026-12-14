@@ -26,6 +26,44 @@ function enoseUrl(ip: string) {
   return host ? `tcp://${host}:8091` : "";
 }
 
+function EnoseLive({
+  live,
+  sensors = false,
+}: {
+  live?: {
+    reachable: boolean;
+    state: string;
+    pump: number | null;
+    valve: string;
+    phase: string;
+    phase_time: string;
+    warmup: string;
+    channels: number[];
+    detail: string;
+  } | null;
+  sensors?: boolean;
+}) {
+  if (!live) return null;
+  if (!live.reachable) return <p className="meta">{live.detail}</p>;
+  return (
+    <div className="enose-live">
+      <span className="badge hardware">Connected</span>
+      <span className="badge">{live.state || "IDLE"}</span>
+      <span>Pump {live.pump ?? 0}%</span>
+      <span>Valve {live.valve || "CLOSE"}</span>
+      {live.phase ? <span>{live.phase} {live.phase_time}</span> : null}
+      {live.warmup ? <span>{live.warmup}</span> : null}
+      {sensors && live.channels.length > 0 && (
+        <div className="enose-sensors">
+          {live.channels.map((value, index) => (
+            <span key={index}>S{index + 1} {value.toFixed(1)}</span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function hostFromBase(url: string) {
   try {
     const parsed = new URL(url);
@@ -112,6 +150,7 @@ export default function Dashboard() {
   const [enoseScanning, setEnoseScanning] = useState(false);
   const [enoseScan, setEnoseScan] = useState(0);
   const [enoseNote, setEnoseNote] = useState("");
+  const [enoseLive, setEnoseLive] = useState<ArmState["enose"]["console"]>(null);
   const [llmScanning, setLlmScanning] = useState(false);
   const [llmScan, setLlmScan] = useState(0);
   const [llmNote, setLlmNote] = useState("");
@@ -131,7 +170,7 @@ export default function Dashboard() {
   const wasRunning = useRef(false);
   const askForVoiceCommandRef = useRef<() => Promise<void>>(async () => undefined);
   const [offset, setOffset] = useState({ x: 1, y: 1, z: 1 });
-  const [coverHold, setCoverHold] = useState("10");
+  const [enoseTimes, setEnoseTimes] = useState({ air: "4", smell: "10", clean: "4" });
   const offsetReady = useRef(false);
   const offsetTimer = useRef(0);
 
@@ -173,10 +212,14 @@ export default function Dashboard() {
   }, [state?.settings]);
 
   useEffect(() => {
-    const seconds = state?.settings.sample_hold_s;
-    if (seconds == null) return;
-    setCoverHold(String(seconds));
-  }, [state?.settings.sample_hold_s]);
+    const settings = state?.settings;
+    if (!settings) return;
+    setEnoseTimes({
+      air: String(settings.baseline_s ?? 4),
+      smell: String(settings.sample_hold_s ?? 10),
+      clean: String(settings.cleanup_s ?? 4),
+    });
+  }, [state?.settings.baseline_s, state?.settings.sample_hold_s, state?.settings.cleanup_s]);
 
   useEffect(() => {
     voiceLoopRef.current = voiceLoop;
@@ -293,6 +336,24 @@ export default function Dashboard() {
       window.clearTimeout(timer);
     };
   }, [enoseScan]);
+
+  useEffect(() => {
+    let cancel = false;
+    const pull = () => {
+      fetch(`${BACKEND}/api/enose/status`)
+        .then((response) => (response.ok ? response.json() : null))
+        .then((data: { console?: ArmState["enose"]["console"] } | null) => {
+          if (!cancel) setEnoseLive(data?.console ?? null);
+        })
+        .catch(() => undefined);
+    };
+    pull();
+    const timer = window.setInterval(pull, 1000);
+    return () => {
+      cancel = true;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     const node = uartRef.current;
@@ -571,6 +632,40 @@ export default function Dashboard() {
     ? enoseHosts
     : [{ ip: currentEnose, base_url: enoseUrl(currentEnose) }, ...enoseHosts];
   const selectedEnose = enoseChoices.some((host) => host.ip === currentEnose) ? currentEnose : "";
+
+  function saveEnoseTime(field: "baseline_s" | "sample_hold_s" | "cleanup_s", raw: string) {
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return;
+    void call("/api/settings", { [field]: value });
+  }
+
+  function enoseTimeFields(place: string) {
+    const fields = [
+      ["air", "Clean air", "Clean air seconds", "baseline_s"],
+      ["smell", "Smell", "Smell seconds", "sample_hold_s"],
+      ["clean", "Clean", "Clean seconds", "cleanup_s"],
+    ] as const;
+    return (
+      <div className="cover-angles">
+        {fields.map(([key, label, aria, field]) => (
+          <label key={field}>
+            {label} (s)
+            <input
+              type="number"
+              min={1}
+              max={120}
+              step={1}
+              aria-label={`${place} ${aria}`}
+              value={enoseTimes[key]}
+              disabled={busy || active}
+              onChange={(event) => setEnoseTimes((current) => ({ ...current, [key]: event.target.value }))}
+              onBlur={(event) => saveEnoseTime(field, event.target.value)}
+            />
+          </label>
+        ))}
+      </div>
+    );
+  }
 
   async function chooseEnose(ip: string) {
     if (!draft || !ip) return;
@@ -1070,23 +1165,9 @@ export default function Dashboard() {
               )}
               <div className="cover-angles">
                 <p className="meta">Cylinder park 73° · sample 10°. The rim meets the table at 10°.</p>
-                <label>
-                  Cover hold (s)
-                  <input
-                    type="number"
-                    min={1}
-                    max={120}
-                    step={1}
-                    aria-label="Cover hold seconds"
-                    value={coverHold}
-                    disabled={busy || active}
-                    onChange={(event) => setCoverHold(event.target.value)}
-                    onBlur={() => {
-                      const value = Number(coverHold);
-                      if (Number.isFinite(value)) void call("/api/settings", { sample_hold_s: value });
-                    }}
-                  />
-                </label>
+                <EnoseLive live={enoseLive} />
+                {enoseTimeFields("Mission")}
+                <p className="meta">Clean air before the arm moves. Smell while the cup is down. Clean after the cup is clear. The arm stays still for clean air and clean.</p>
               </div>
             </div>
             <div className="rail">
@@ -1282,6 +1363,7 @@ export default function Dashboard() {
             </header>
             <div className="body">
               <p className="meta">{state?.enose.detail}</p>
+              <EnoseLive live={enoseLive} sensors />
               {draft && (
                 <form
                   className="form"
@@ -1380,6 +1462,8 @@ export default function Dashboard() {
                           ? `Found ${enoseChoices.map((host) => host.ip).join(", ")}. Choose one to connect.`
                           : "Choose the e-nose on this network. Port 8091 receives baseline, sample, and cleanup.")}
                   </p>
+                  {enoseTimeFields("E-nose")}
+                  <p className="meta">Same times as the e-nose console: clean air, smell, then clean. Each one is 1–120 seconds.</p>
                   <button type="submit" disabled={busy || active}>Save devices</button>
                 </form>
               )}

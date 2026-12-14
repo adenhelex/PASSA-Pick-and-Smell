@@ -61,6 +61,36 @@ def test_the_cover_hold_triggers_the_enose_over_tcp():
         server.close()
 
 
+def test_the_console_status_uses_the_same_words_as_the_enose_screen():
+    from app.enose import console_view
+
+    idle = console_view(
+        {
+            "state": "idle",
+            "valve": False,
+            "pump": 0,
+            "phase": "",
+            "phase_countdown": "00:00",
+            "prepare": {"running": False, "complete": True},
+        },
+        {"s1": 1.25, "s2": 2, "s3": 3, "s4": 4, "s5": 5, "s6": 6, "s7": 7, "s8": 8.2},
+    )
+    assert idle["reachable"] is True
+    assert idle["state"] == "IDLE"
+    assert idle["pump"] == 0
+    assert idle["valve"] == "CLOSE"
+    assert idle["channels"][0] == 1.25
+    assert len(idle["channels"]) == 8
+    smelling = console_view(
+        {"state": "idle", "valve": True, "pump": 50, "phase": "sampling", "phase_countdown": "00:07"},
+        None,
+    )
+    assert smelling["valve"] == "OPEN"
+    assert smelling["phase"] == "Smell"
+    assert smelling["pump"] == 50
+    assert console_view(None, None)["reachable"] is False
+
+
 def test_the_dashboard_can_choose_an_enose_address(monkeypatch):
     from app.enose import enose_tcp_url, reset_enose_scan
 

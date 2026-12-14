@@ -20,6 +20,14 @@ def fast_config() -> Config:
     cfg.llm_enabled = False
     cfg.vlm_enabled = False
     cfg.database_url = "memory"
+    # The saved dashboard defaults are the bench setup. Tests stay on the mock arm.
+    cfg.mode = "dry_run"
+    cfg.serial_mode = "mock"
+    cfg.camera_mode = "mock"
+    cfg.enose_mode = "mock"
+    cfg.aim_offset_x = 1
+    cfg.aim_offset_y = 1
+    cfg.aim_offset_z = 1
     return cfg
 
 

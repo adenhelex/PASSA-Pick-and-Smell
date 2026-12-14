@@ -335,10 +335,13 @@ def test_descent_stops_at_the_taught_covering_pose_and_the_hold_defaults_to_ten_
         assert aimed_low["shoulder"] == 120 and aimed_low["elbow"] == 160
         assert aimed_hover["shoulder"] == 85 and aimed_hover["elbow"] == 138
     with client_for() as client:
-        updated = client.post("/api/settings", json={"sample_hold_s": 12}).json()
+        updated = client.post("/api/settings", json={"sample_hold_s": 12, "baseline_s": 6, "cleanup_s": 8}).json()
         assert updated["settings"]["sample_hold_s"] == 12
-        clamped = client.post("/api/settings", json={"sample_hold_s": 500}).json()
+        assert updated["settings"]["baseline_s"] == 6
+        assert updated["settings"]["cleanup_s"] == 8
+        clamped = client.post("/api/settings", json={"sample_hold_s": 500, "cleanup_s": 0}).json()
         assert clamped["settings"]["sample_hold_s"] == 120
+        assert clamped["settings"]["cleanup_s"] == 1
 
 
 def test_the_move_scale_changes_how_far_the_cover_travels():

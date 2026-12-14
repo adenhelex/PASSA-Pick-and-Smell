@@ -506,6 +506,23 @@ button { cursor: pointer; }
   padding: 6px 8px;
 }
 .check { display: flex; align-items: center; gap: 8px; }
+.enose-live {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.enose-sensors {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px 12px;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 12px;
+}
 .badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
 .badge.mock { color: var(--amber); }
 .badge.hardware { color: var(--green); }

@@ -1,5 +1,5 @@
-# PASSA pick-and-smell prototype. Defaults run entirely on this computer:
-# mock camera, mock Arduino, mock E-nose, dry-run motion.
+# PASSA pick-and-smell prototype. These are the settings last chosen in the dashboard.
+# A restart loads them again. The serial port stays closed until Connect.
 
 server:
   host: 127.0.0.1
@@ -8,13 +8,13 @@ server:
 # Multipliers on how far a camera target moves the arm from the middle of the photo.
 # 1 is the normal aim. Higher makes far/near, left/right, and up/down travel farther.
 aim:
-  offset_x: 1
-  offset_y: 1
+  offset_x: 1.2
+  offset_y: 0.67
   offset_z: 1
 
 execution:
   # dry_run validates and simulates motion. armed sends UART through the motion controller.
-  mode: dry_run
+  mode: armed
   motion_timeout_s: 8
   sim_joint_s: 0.2
   # How often a dry-run move publishes the commanded pose while a joint is traveling.
@@ -29,16 +29,16 @@ execution:
   enose_step_s: 0.35
 
 serial:
-  mode: mock # mock | hardware
-  port: ""
+  mode: hardware # mock | hardware
+  port: "/dev/cu.usbmodem11301"
   baud: 115200
   ready_token: "READY Braccio UART"
   ready_timeout_s: 6
   stop_timeout_s: 1.5
 
 camera:
-  mode: mock # mock | hardware
-  index: 0
+  mode: hardware # mock | hardware
+  index: 1
   width: 640
   height: 480
   stale_after_s: 2.0
@@ -47,14 +47,14 @@ llm:
   # Ollama chat API. The dashboard can point this at another computer's IP.
   enabled: true
   api: ollama
-  base_url: "http://127.0.0.1:11434"
-  model: "llama3.2:latest"
+  base_url: "http://192.168.1.83:11434"
+  model: "qwen3.8:27b"
   timeout_s: 12
 
 vlm:
   # When this is on, YOLO finds each object and this model describes it.
   # The camera panel can switch it off for detector names only.
-  enabled: true
+  enabled: false
   api: ollama
   base_url: "http://127.0.0.1:11434"
   model: "qwen3-vl:8b-instruct"
@@ -65,8 +65,8 @@ enose:
   # hardware with tcp://host:port runs baseline before the arm moves in, "trigger"
   # during the same cover hold, then cleanup after the cup is clear. Each stage
   # reads DONE R0–R7. An http:// address still calls /baseline, /sample, and /purge.
-  mode: mock # mock | hardware | unavailable
-  base_url: "tcp://127.0.0.1:8091"
+  mode: hardware # mock | hardware | unavailable
+  base_url: "tcp://192.168.1.166:8091"
   timeout_s: 4
 
 database:

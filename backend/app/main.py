@@ -66,6 +66,10 @@ def create_app(config: Config | None = None) -> FastAPI:
     def enose_scan(refresh: bool = False):
         return scan_enose(refresh=refresh)
 
+    @app.get("/api/enose/status")
+    def enose_status():
+        return ctx.enose.export()
+
     @app.get("/api/llm/models")
     def llm_models(host: str = ""):
         base = ollama_base(host or ctx.cfg.llm_base_url)
@@ -142,6 +146,10 @@ def create_app(config: Config | None = None) -> FastAPI:
                 setattr(ctx.cfg, field, max(0.5, min(4.0, float(data[field]))))
         if "sample_hold_s" in data:
             ctx.cfg.sample_hold_s = max(1.0, min(120.0, float(data["sample_hold_s"])))
+        if "baseline_s" in data:
+            ctx.cfg.baseline_s = max(1.0, min(120.0, float(data["baseline_s"])))
+        if "cleanup_s" in data:
+            ctx.cfg.cleanup_s = max(1.0, min(120.0, float(data["cleanup_s"])))
         if not offset_only and not vision_only:
             ctx.mission.note_settings_changed()
         ctx.publish()
@@ -346,6 +354,8 @@ class SettingsIn(BaseModel):
     cover_park_deg: float | None = None
     cover_sample_deg: float | None = None
     sample_hold_s: float | None = None
+    baseline_s: float | None = None
+    cleanup_s: float | None = None
 
 
 class CylinderIn(BaseModel):

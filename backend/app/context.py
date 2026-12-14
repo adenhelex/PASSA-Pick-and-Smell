@@ -107,6 +107,8 @@ class Context:
             "aim_offset_y": self.cfg.aim_offset_y,
             "aim_offset_z": self.cfg.aim_offset_z,
             "sample_hold_s": self.cfg.sample_hold_s,
+            "baseline_s": self.cfg.baseline_s,
+            "cleanup_s": self.cfg.cleanup_s,
             "tool": tool_export(self.cfg, self.motion.mode == "armed"),
         }
 
