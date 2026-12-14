@@ -16,6 +16,7 @@ import httpx
 
 from app.cameras import camera_catalog, label_for
 from app.config import Config
+from app.enose import scan_enose
 from app.ollama import ollama_base, scan_catalog
 from app.context import Context
 from app.geometry import MotionRejected
@@ -60,6 +61,10 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.get("/api/llm/scan")
     def llm_scan(refresh: bool = False):
         return scan_catalog(refresh=refresh)
+
+    @app.get("/api/enose/scan")
+    def enose_scan(refresh: bool = False):
+        return scan_enose(refresh=refresh)
 
     @app.get("/api/llm/models")
     def llm_models(host: str = ""):

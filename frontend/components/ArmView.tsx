@@ -6,6 +6,8 @@ import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { JOINTS, JointName, ObservationItem } from "../lib/types";
 
 const SCALE = 0.0118;
+/** Commanded shoulder 0° is 30° up from the CAD zero on the real arm. Display only. */
+const SHOULDER_MODEL_OFFSET_DEG = 30;
 const BASE: [number, number, number] = [-2.2, 0, 0.15];
 const TABLE_SIDE_MM = 560;
 const MODEL_ROOT = "/models/braccio/stl";
@@ -25,6 +27,9 @@ const ZONES: Record<string, { x: number; y: number }> = {
   front: { x: 245, y: 0 },
   far: { x: 340, y: 0 },
 };
+/** Cover phases. The picture slides onto the twin. Commanded angles stay on the real arm. */
+const COVER_ON_TWIN = new Set(["approaching", "aligning", "lowering", "sampling"]);
+const HOLD_ON_TWIN = new Set(["retracting", "cleaning"]);
 const DEFAULT_SCENE: ObservationItem[] = [
   { id: "orange_fruit", name: "orange fruit", bbox: [], confidence: 1, uncertain: false, zone: "front", held: false, source: "scene", localization_note: "", color: "orange" },
   { id: "orange_cup", name: "orange cup", bbox: [], confidence: 1, uncertain: false, zone: "right", held: false, source: "scene", localization_note: "", color: "orange" },
@@ -54,6 +59,8 @@ type ArmParts = {
   wristPitch: THREE.Object3D;
   wristRoll: THREE.Object3D;
   coverPivot: THREE.Object3D;
+  mouth: THREE.Object3D;
+  hose: THREE.Object3D;
   tip: THREE.Object3D;
 };
 
@@ -113,7 +120,7 @@ function applyBraccioPose(
 ) {
   // Base 90 faces straight onto the table. A lower angle turns toward image-left.
   parts.base.rotation.z = -rad(angles.base);
-  parts.shoulder.rotation.x = rad(angles.shoulder);
+  parts.shoulder.rotation.x = rad(angles.shoulder + SHOULDER_MODEL_OFFSET_DEG);
   parts.elbow.rotation.x = rad(angles.elbow);
   parts.wristPitch.rotation.x = rad(angles.wrist_vertical);
   parts.wristRoll.rotation.z = -rad(angles.wrist_rotation);
@@ -223,6 +230,21 @@ async function buildBraccioArm(loader: STLLoader): Promise<{ root: THREE.Group; 
   toolMount.add(coverPivot);
   shroud.position.set(-pivot.x, -pivot.y, -pivot.z);
   coverPivot.add(shroud);
+  // Opening center in the design frame (70, 65, −70 mm), written in the pivot frame
+  // so it follows the cup while the cylinder tilts.
+  const mouth = new THREE.Object3D();
+  mouth.position.set(0.076, 0.0245, -0.117);
+  coverPivot.add(mouth);
+  // Fitting on the cup wall. The hose world position follows the cylinder.
+  const hose = new THREE.Object3D();
+  hose.position.set(0.02, 0.058, -0.03);
+  const nipple = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.007, 0.007, 0.028, 8),
+    new THREE.MeshStandardMaterial({ color: 0x1c2422, roughness: 0.5, metalness: 0.2 }),
+  );
+  nipple.rotation.x = Math.PI / 2;
+  hose.add(nipple);
+  coverPivot.add(hose);
 
   const tip = new THREE.Object3D();
   tip.position.set(0, 0, 0.08);
@@ -230,8 +252,51 @@ async function buildBraccioArm(loader: STLLoader): Promise<{ root: THREE.Group; 
 
   return {
     root,
-    parts: { base, shoulder, elbow, wristPitch, wristRoll, coverPivot, tip },
+    parts: { base, shoulder, elbow, wristPitch, wristRoll, coverPivot, mouth, hose, tip },
   };
+}
+
+function makeEnose() {
+  const root = new THREE.Group();
+  // Just off the arm side of the table, so the hose runs to the cylinder
+  // and does not cross the objects.
+  root.position.set(BASE[0] - 1.55, 0, BASE[2] - 1.15);
+
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(1.35, 0.78, 0.95),
+    new THREE.MeshStandardMaterial({ color: 0x24302b, roughness: 0.62, metalness: 0.16 }),
+  );
+  body.position.y = 0.39;
+  root.add(body);
+
+  const panel = new THREE.Mesh(
+    new THREE.BoxGeometry(0.03, 0.4, 0.7),
+    new THREE.MeshStandardMaterial({ color: 0x1a2420, roughness: 0.5, metalness: 0.08 }),
+  );
+  panel.position.set(-0.69, 0.5, 0);
+  root.add(panel);
+
+  const lampMaterial = new THREE.MeshStandardMaterial({
+    color: 0x6d7a72,
+    emissive: 0x000000,
+    roughness: 0.35,
+  });
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.07, 14, 12), lampMaterial);
+  lamp.position.set(-0.73, 0.62, 0.22);
+  root.add(lamp);
+
+  const port = new THREE.Object3D();
+  port.position.set(0.7, 0.52, 0);
+  root.add(port);
+  const stub = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.07, 0.07, 0.18, 10),
+    new THREE.MeshStandardMaterial({ color: 0x8aa0a6, roughness: 0.4, metalness: 0.18 }),
+  );
+  stub.rotation.z = Math.PI / 2;
+  stub.position.set(0.8, 0.52, 0);
+  root.add(stub);
+
+  return { root, port, lampMaterial };
 }
 
 function makeTable() {
@@ -348,6 +413,56 @@ export default function ArmView(props: SceneProps) {
 
     const objects = new THREE.Group();
     scene.add(objects);
+    const plume = new THREE.Group();
+    plume.visible = false;
+    const motes: THREE.Mesh[] = [];
+    for (let index = 0; index < 16; index += 1) {
+      const mote = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 12, 10),
+        new THREE.MeshBasicMaterial({ color: 0xc6f2d4, transparent: true, opacity: 0.55, depthWrite: false }),
+      );
+      mote.userData.offset = index / 16;
+      plume.add(mote);
+      motes.push(mote);
+    }
+    scene.add(plume);
+    const enose = makeEnose();
+    scene.add(enose.root);
+    const tubeMaterial = new THREE.MeshStandardMaterial({
+      color: 0x9aafb4,
+      roughness: 0.42,
+      metalness: 0.14,
+      emissive: 0x000000,
+    });
+    const tube = new THREE.Mesh(
+      new THREE.TubeGeometry(new THREE.LineCurve3(new THREE.Vector3(), new THREE.Vector3(0, 0.2, 0)), 2, 0.06, 6, false),
+      tubeMaterial,
+    );
+    tube.visible = false;
+    tube.frustumCulled = false;
+    scene.add(tube);
+    const hoseFlow: THREE.Mesh[] = [];
+    for (let index = 0; index < 10; index += 1) {
+      const mote = new THREE.Mesh(
+        new THREE.SphereGeometry(0.16, 10, 8),
+        new THREE.MeshBasicMaterial({ color: 0xc6f2d4, transparent: true, opacity: 0.85, depthWrite: false }),
+      );
+      mote.visible = false;
+      mote.userData.offset = index / 10;
+      mote.frustumCulled = false;
+      scene.add(mote);
+      hoseFlow.push(mote);
+    }
+    const smellClock = new THREE.Clock();
+    const smellFrom = new THREE.Vector3();
+    const smellTo = new THREE.Vector3();
+    const hoseStart = new THREE.Vector3();
+    const hoseMid = new THREE.Vector3();
+    const hoseEnd = new THREE.Vector3();
+    const mountHome = new THREE.Vector3(BASE[0], 0, BASE[2]);
+    const coverShift = new THREE.Vector3(BASE[0], 0, BASE[2]);
+    const mouthWorld = new THREE.Vector3();
+    let heldShift: THREE.Vector3 | null = null;
 
     const orbit = {
       yaw: -Math.PI / 2 + 0.38,
@@ -381,6 +496,93 @@ export default function ArmView(props: SceneProps) {
           }
         }
         applyBraccioPose(parts, shown, current.cover);
+        if (armRoot) {
+          // Measure the opening from the fixed mount, then slide only the
+          // picture so the cup sits on the selected twin. The real arm is unchanged.
+          armRoot.position.copy(mountHome);
+          armRoot.updateMatrixWorld(true);
+          const seating = COVER_ON_TWIN.has(current.phase);
+          const holding = HOLD_ON_TWIN.has(current.phase) && heldShift != null;
+          if (!seating && !holding) heldShift = null;
+          if (seating) {
+            const shownItems = current.items.length ? current.items : current.showDefaultScene ? DEFAULT_SCENE : [];
+            const target = shownItems.find((item) => item.id === current.selectedId) ?? null;
+            const twin = target ? tableTwin(target) : null;
+            if (twin) {
+              parts.mouth.getWorldPosition(mouthWorld);
+              heldShift = new THREE.Vector3(
+                mountHome.x + (twin.at.x - mouthWorld.x),
+                mountHome.y,
+                mountHome.z + (twin.at.z - mouthWorld.z),
+              );
+            }
+          }
+          const goal = heldShift ?? mountHome;
+          coverShift.x += (goal.x - coverShift.x) * 0.22;
+          coverShift.z += (goal.z - coverShift.z) * 0.22;
+          armRoot.position.set(coverShift.x, mountHome.y, coverShift.z);
+        }
+        enose.port.getWorldPosition(hoseStart);
+        parts.hose.getWorldPosition(hoseEnd);
+        hoseMid.copy(hoseStart).lerp(hoseEnd, 0.5);
+        hoseMid.y = Math.max(hoseStart.y, hoseEnd.y) + 1.15;
+        const hoseCurve = new THREE.CatmullRomCurve3([hoseStart.clone(), hoseMid.clone(), hoseEnd.clone()]);
+        const nextTube = new THREE.TubeGeometry(hoseCurve, 32, 0.075, 8, false);
+        tube.geometry.dispose();
+        tube.geometry = nextTube;
+        tube.visible = true;
+        const smellPhase =
+          current.phase === "baselining" ? "baseline" : current.phase === "cleaning" ? "cleanup" : current.phase === "sampling" ? "sample" : "";
+        const smelling = smellPhase === "sample";
+        plume.visible = smelling;
+        const lamp = smellPhase === "sample" ? 0x3cff88 : smellPhase === "baseline" ? 0x7eb6ff : smellPhase === "cleanup" ? 0xe0a04a : 0x000000;
+        const hoseGlow = smellPhase === "sample" ? 0x143628 : smellPhase === "baseline" ? 0x163044 : smellPhase === "cleanup" ? 0x4a3414 : 0x000000;
+        tubeMaterial.emissive.set(hoseGlow);
+        enose.lampMaterial.emissive.set(lamp);
+        enose.lampMaterial.emissiveIntensity = smellPhase ? 0.55 + 0.45 * Math.sin(smellClock.getElapsedTime() * 6) : 0;
+        hoseFlow.forEach((mote) => {
+          mote.visible = smellPhase === "sample" || smellPhase === "cleanup";
+          if (!mote.visible) return;
+          const travel = (smellClock.getElapsedTime() * 0.32 + Number(mote.userData.offset)) % 1;
+          // Sample draws odor from the cylinder into the box. Cleanup pushes it back out.
+          const along = smellPhase === "cleanup" ? travel : 1 - travel;
+          hoseCurve.getPoint(along, mote.position);
+        });
+        const cup = parts.coverPivot.children.find((child) => (child as THREE.Mesh).isMesh) as THREE.Mesh | undefined;
+        const cupMaterial = cup?.material as THREE.MeshStandardMaterial | undefined;
+        if (cupMaterial) {
+          cupMaterial.opacity = smelling ? 0.62 : 0.48;
+          cupMaterial.emissive.set(smelling ? 0x1d5a3a : 0x000000);
+        }
+        if (smelling) {
+          parts.mouth.getWorldPosition(smellTo);
+          const shownItems = current.items.length ? current.items : current.showDefaultScene ? DEFAULT_SCENE : [];
+          const target = shownItems.find((item) => item.id === current.selectedId) ?? shownItems[0];
+          const twin = target ? tableTwin(target) : null;
+          if (twin) {
+            smellFrom.copy(twin.at);
+            smellFrom.y += twin.tall * SCALE * 0.45;
+          } else {
+            smellFrom.copy(smellTo);
+            smellFrom.y = 0.2;
+          }
+          const elapsed = smellClock.getElapsedTime();
+          motes.forEach((mote) => {
+            const along = (elapsed * 0.42 + Number(mote.userData.offset)) % 1;
+            mote.position.lerpVectors(smellFrom, smellTo, along);
+            mote.position.y += Math.sin(along * Math.PI) * 0.28;
+            const swell = Math.sin(along * Math.PI);
+            mote.scale.setScalar(0.45 + swell);
+            (mote.material as THREE.MeshBasicMaterial).opacity = 0.12 + swell * 0.62;
+          });
+          label.textContent = "Sampling odor into the cover, through the tube to the e-nose.";
+        } else if (smellPhase === "baseline") {
+          label.textContent = "Reading the clean-air baseline.";
+        } else if (smellPhase === "cleanup") {
+          label.textContent = "Cleaning the e-nose.";
+        } else if (parts) {
+          label.textContent = status;
+        }
       }
 
       const tableSide = TABLE_SIDE_MM * SCALE;
@@ -505,6 +707,24 @@ export default function ArmView(props: SceneProps) {
       renderer.domElement.removeEventListener("pointerup", up);
       renderer.domElement.removeEventListener("pointercancel", up);
       if (armRoot) scene.remove(armRoot);
+      plume.traverse((node) => {
+        const mesh = node as THREE.Mesh;
+        mesh.geometry?.dispose();
+        const mat = mesh.material as THREE.Material | undefined;
+        mat?.dispose?.();
+      });
+      enose.root.traverse((node) => {
+        const mesh = node as THREE.Mesh;
+        mesh.geometry?.dispose();
+        const mat = mesh.material as THREE.Material | undefined;
+        mat?.dispose?.();
+      });
+      tube.geometry.dispose();
+      tubeMaterial.dispose();
+      hoseFlow.forEach((mote) => {
+        mote.geometry.dispose();
+        (mote.material as THREE.Material).dispose();
+      });
       renderer.dispose();
       host.removeChild(renderer.domElement);
       host.removeChild(label);

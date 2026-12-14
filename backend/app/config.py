@@ -120,6 +120,8 @@ class Config:
     pose_hz: float
     lift_segments: int
     sample_hold_s: float
+    baseline_s: float
+    cleanup_s: float
     enose_step_s: float
     serial_mode: str
     serial_port: str
@@ -227,6 +229,8 @@ class Config:
             pose_hz=float(ex.get("pose_hz", 30)),
             lift_segments=int(ex["lift_segments"]),
             sample_hold_s=float(ex["sample_hold_s"]),
+            baseline_s=float(ex.get("baseline_s", 4)),
+            cleanup_s=float(ex.get("cleanup_s", 4)),
             enose_step_s=float(ex["enose_step_s"]),
             serial_mode=ser["mode"],
             serial_port=ser.get("port") or "",

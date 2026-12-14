@@ -411,7 +411,7 @@ def test_stop_during_the_cover_hold_cancels_the_timer_and_does_not_raise():
         deadline = time.time() + 8
         while time.time() < deadline:
             state = client.get("/api/state").json()
-            if state["mission"].get("hold_remaining_s") is not None:
+            if state["mission"].get("hold_label") == "Simulated sampling":
                 saw = state
                 break
             time.sleep(0.05)

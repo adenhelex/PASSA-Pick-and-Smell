@@ -24,11 +24,13 @@ COVER_SEQUENCE = (
     "scan",
     "inspect",
     "locate",
+    "baseline_odor",
     "approach",
     "align",
     "lower",
     "sample_odor",
     "raise",
+    "cleanup_odor",
     "tilt",
     "park",
 )
@@ -51,7 +53,9 @@ TOOL_LABELS = {
     "tilt": "Tilt",
     "grasp": "Grasp",
     "lift": "Lift",
+    "baseline_odor": "Baseline",
     "sample_odor": "Sample odor",
+    "cleanup_odor": "Clean up",
     "place": "Place",
     "park": "Park",
     "report_scene": "Report scene",
@@ -313,6 +317,16 @@ class Planner:
             name = item["name"]
             steps.append(_step("inspect", f"Inspect the {name}.", index, item))
             steps.append(_step("locate", f"Locate the {name}. It stays on the table.", index, item))
+            if smell:
+                baseline = float(self.cfg.baseline_s)
+                steps.append(
+                    _step(
+                        "baseline_odor",
+                        f"Read the clean-air baseline for {baseline:g} seconds before the arm moves toward the {name}. The arm stays still.",
+                        index,
+                        item,
+                    )
+                )
             steps.append(_step("approach", f"Reach out over the {name} with the cup still sideways.", index, item))
             steps.append(_step("align", f"Turn the cup so the opening faces straight down over the {name}. The arm stays put.", index, item))
             steps.append(
@@ -336,13 +350,24 @@ class Planner:
                     )
                 )
             steps.append(_step("raise", f"Raise the cup straight up until it is clear of the {name}.", index, item))
+            if smell:
+                cleanup = float(self.cfg.cleanup_s)
+                steps.append(
+                    _step(
+                        "cleanup_odor",
+                        f"Clean the e-nose for {cleanup:g} seconds now that the cup is clear of the {name}. The arm stays still.",
+                        index,
+                        item,
+                    )
+                )
             steps.append(_step("tilt", f"Tilt the cover to the park angle now that it is clear of the {name}.", index, item))
         steps.append(_step("park", "Lift the arm clear, then rest. Do not swing the cup down into the table."))
         names = _join(item["name"] for item in resolved)
         titled = f"{names[0].upper()}{names[1:]}"
         summary = (
-            f"{titled} stays on the table. Cylinder mode will cover it and sample the air inside, "
-            "then raise the cup and rest. The return lifts clear of the table. It will not be picked up."
+            f"{titled} stays on the table. The arm moves the same cover path. "
+            "It reads clean air before moving in, samples while the cup is down, then cleans the e-nose after the cup is clear, and rests. "
+            "It will not be picked up."
         )
         if place and destination and not put_back:
             summary += f" The request asked to put it on the {destination}. Cylinder mode leaves it where it is."

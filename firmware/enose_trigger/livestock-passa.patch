@@ -1,0 +1,61 @@
+diff --git a/firmware/config/settings.py b/firmware/config/settings.py
+index 7fdda3b..e181036 100644
+--- a/firmware/config/settings.py
++++ b/firmware/config/settings.py
+@@ -70,6 +70,14 @@ DEFAULT_CONFIG = {
+     # a new SL station) so the service stays `active` with every sensor
+     # disabled instead of crash-looping. SAT / FW v1.24.7.
+     "allow_no_sensors": False,
++    # PASSA arm. When enabled, the station listens for one TCP line per smell
++    # stage (baseline, trigger, cleanup) and polls the chamber it already owns.
++    # The livestock loop skips that chamber until the stage answers DONE.
++    "passa": {
++        "enabled": True,
++        "host": "0.0.0.0",
++        "port": 8091,
++    },
+     "enose": {
+         "port": "/dev/enose",
+         "baudrate": 9600,
+diff --git a/firmware/main.py b/firmware/main.py
+index 9c2dccb..148635c 100644
+--- a/firmware/main.py
++++ b/firmware/main.py
+@@ -32,6 +32,7 @@ from alerts.webhook import WebhookSender
+ from config.gas_schema import OVERLAP_FIELDS, other_field_writers
+ from config.settings import get_line_config, get_tags, load_config
+ from health_check.runner import HealthRunner
++from passa_trigger import PassaTrigger
+ from processing.aggregator import Aggregator
+ from processing.calibration import apply_post_aggregation_ou, apply_total_offset, calibrate
+ from processing.clock_guard import ClockGuard
+@@ -745,6 +746,17 @@ def main():
+         if not enose_ok:
+             logger.warning("E-nose not available — continuing without it")
+ 
++    passa = None
++    passa_cfg = cfg.get("passa") or {}
++    if enose_ok and passa_cfg.get("enabled", True):
++        passa = PassaTrigger(
++            enose,
++            host=str(passa_cfg.get("host") or "0.0.0.0"),
++            port=int(passa_cfg.get("port") or 8091),
++        )
++        if not passa.start():
++            passa = None
++
+     # Connect shared Modbus client before weather/gas readers
+     if shared_modbus:
+         if not shared_modbus.connect():
+@@ -842,9 +854,9 @@ def main():
+             "L-RAIN-485", lrain_ok, lrain_failures, lrain_disabled_until, now
+         )
+ 
+-        # Read e-nose
++        # Read e-nose. A PASSA smell command owns the chamber until it finishes.
+         if enose_ok:
+-            raw = enose.read()
++            raw = passa.read_for_station() if passa is not None else enose.read()
+             if raw:
+                 processed = calibrate(raw, cfg.get("calibration", {}))
+                 if processed:

@@ -16,6 +16,16 @@ const PHASES = [
   ["complete", "Park"],
 ];
 
+function enoseHost(url: string) {
+  const match = String(url || "").match(/tcp:\/\/([^:/]+)/i);
+  return match?.[1] ?? "";
+}
+
+function enoseUrl(ip: string) {
+  const host = ip.trim();
+  return host ? `tcp://${host}:8091` : "";
+}
+
 function hostFromBase(url: string) {
   try {
     const parsed = new URL(url);
@@ -98,6 +108,10 @@ export default function Dashboard() {
   const [llmHostReady, setLlmHostReady] = useState(false);
   const [llmModels, setLlmModels] = useState<string[]>([]);
   const [ollamaHosts, setOllamaHosts] = useState<Array<{ ip: string; base_url: string; models: string[] }>>([]);
+  const [enoseHosts, setEnoseHosts] = useState<Array<{ ip: string; base_url: string }>>([]);
+  const [enoseScanning, setEnoseScanning] = useState(false);
+  const [enoseScan, setEnoseScan] = useState(0);
+  const [enoseNote, setEnoseNote] = useState("");
   const [llmScanning, setLlmScanning] = useState(false);
   const [llmScan, setLlmScan] = useState(0);
   const [llmNote, setLlmNote] = useState("");
@@ -245,6 +259,40 @@ export default function Dashboard() {
       window.clearTimeout(timer);
     };
   }, [llmScan]);
+
+  useEffect(() => {
+    let cancel = false;
+    let timer = 0;
+    const pull = (refresh: boolean) => {
+      fetch(`${BACKEND}/api/enose/scan${refresh ? "?refresh=1" : ""}`)
+        .then((response) => {
+          if (!response.ok) throw new Error("scan failed");
+          return response.json();
+        })
+        .then((data: { scanning?: boolean; hosts?: Array<{ ip: string; base_url: string }>; error?: string }) => {
+          if (cancel) return;
+          const hosts = data.hosts ?? [];
+          setEnoseHosts(hosts);
+          setEnoseScanning(Boolean(data.scanning));
+          if (data.scanning) {
+            setEnoseNote(hosts.length ? "" : "Scanning this network for an e-nose on port 8091.");
+            timer = window.setTimeout(() => pull(false), 1000);
+          } else {
+            setEnoseNote(hosts.length ? "" : data.error || "No e-nose answered on this network.");
+          }
+        })
+        .catch(() => {
+          if (cancel) return;
+          setEnoseNote("Could not scan for an e-nose.");
+          timer = window.setTimeout(() => pull(true), 2000);
+        });
+    };
+    pull(true);
+    return () => {
+      cancel = true;
+      window.clearTimeout(timer);
+    };
+  }, [enoseScan]);
 
   useEffect(() => {
     const node = uartRef.current;
@@ -516,6 +564,24 @@ export default function Dashboard() {
   const serverChoices = ollamaHosts.some((host) => host.ip === llmHost) || !llmHost
     ? ollamaHosts
     : [{ ip: llmHost, base_url: ollamaBase(llmHost), models: llmModels }, ...ollamaHosts];
+
+  const currentEnose = enoseHost(draft?.enose_base_url ?? "");
+  const savedEnoseFound = enoseHosts.some((host) => host.ip === currentEnose);
+  const enoseChoices = savedEnoseFound || !currentEnose || currentEnose === "127.0.0.1"
+    ? enoseHosts
+    : [{ ip: currentEnose, base_url: enoseUrl(currentEnose) }, ...enoseHosts];
+  const selectedEnose = enoseChoices.some((host) => host.ip === currentEnose) ? currentEnose : "";
+
+  async function chooseEnose(ip: string) {
+    if (!draft || !ip) return;
+    const previous = { enose_base_url: draft.enose_base_url, enose_mode: draft.enose_mode };
+    const enose_base_url = enoseUrl(ip);
+    setDraft({ ...draft, enose_base_url, enose_mode: "hardware" });
+    const payload = await call("/api/settings", { enose_base_url, enose_mode: "hardware" });
+    if (!payload?.settings) {
+      setDraft((current) => (current ? { ...current, ...previous } : current));
+    }
+  }
 
   function chooseServer(ip: string) {
     const chosen = serverChoices.find((host) => host.ip === ip);
@@ -1282,9 +1348,38 @@ export default function Dashboard() {
                     </select>
                   </label>
                   <label>
-                    E-nose endpoint
-                    <input value={draft.enose_base_url} onChange={(event) => setDraft({ ...draft, enose_base_url: event.target.value })} />
+                    E-nose address
+                    <select
+                      aria-label="E-nose address"
+                      value={selectedEnose}
+                      disabled={busy || active}
+                      onChange={(event) => void chooseEnose(event.target.value)}
+                    >
+                      <option value="">{enoseScanning ? "Scanning this network…" : "Select an e-nose"}</option>
+                      {enoseChoices.map((host) => (
+                        <option key={host.ip} value={host.ip}>
+                          {host.ip}
+                        </option>
+                      ))}
+                    </select>
                   </label>
+                  <div className="row">
+                    <button
+                      type="button"
+                      disabled={busy || active || enoseScanning}
+                      onClick={() => setEnoseScan((value) => value + 1)}
+                    >
+                      {enoseScanning ? "Scanning…" : "Scan"}
+                    </button>
+                  </div>
+                  <p className="meta">
+                    {enoseNote
+                      || (selectedEnose
+                        ? `The arm sends the smell to ${enoseUrl(selectedEnose)}.`
+                        : enoseChoices.length
+                          ? `Found ${enoseChoices.map((host) => host.ip).join(", ")}. Choose one to connect.`
+                          : "Choose the e-nose on this network. Port 8091 receives baseline, sample, and cleanup.")}
+                  </p>
                   <button type="submit" disabled={busy || active}>Save devices</button>
                 </form>
               )}

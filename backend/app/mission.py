@@ -412,10 +412,14 @@ class Mission:
             return self._align(step)
         if tool == "lower":
             return self._lower(step)
+        if tool == "baseline_odor":
+            return self._baseline(step)
         if tool == "sample_odor":
             return self._sample(step)
         if tool == "raise":
             return self._raise(step)
+        if tool == "cleanup_odor":
+            return self._cleanup(step)
         if tool == "tilt":
             return self._tilt(step)
         if tool == "park":
@@ -785,6 +789,19 @@ class Mission:
             return "fail"
         return "fail"
 
+    def _baseline(self, step: dict) -> str:
+        bound = self._require_bound(step)
+        if bound is None:
+            return "skip"
+        self._phase("baselining")
+        seconds = float(self.cfg.baseline_s)
+        self._log(
+            "baselining",
+            "action",
+            f"Reading the clean-air baseline for {seconds:g} s before covering the {bound['name']}. The arm stays still.",
+        )
+        return self._odor_stage("baseline", seconds, bound, save=False)
+
     def _sample(self, step: dict) -> str:
         bound = self._require_bound(step)
         if bound is None:
@@ -795,12 +812,11 @@ class Mission:
             self._log("sampling", "error", placed)
             return "abort"
         seconds = float(self.cfg.sample_hold_s)
-        simulated = self.enose.mode == "mock" or self.motion.mode != "armed"
-        label = "Simulated sampling" if simulated else "Sampling"
+        simulated = self.enose.mode == "mock" or (self.motion.mode != "armed" and not (self.enose.mode == "hardware" and self.enose.uses_tcp()))
         self._log(
             "sampling",
             "action",
-            f"{label} for {seconds:g} s over the {bound['name']}. "
+            f"{'Simulated sampling' if simulated else 'Sampling'} for {seconds:g} s over the {bound['name']}. "
             "The timer starts now that the cover is at the covering pose. "
             "The arm and cover tilt stay still. "
             + (
@@ -809,36 +825,70 @@ class Mission:
                 else "The object stays on the surface."
             ),
         )
-        if not self._hold():
-            self._log("sampling", "error", "Stop cancelled the cover hold. The arm stays where it is.")
+        return self._odor_stage("sample", seconds, bound, save=True)
+
+    def _cleanup(self, step: dict) -> str:
+        bound = self._require_bound(step)
+        if bound is None:
+            return "skip"
+        self._phase("cleaning")
+        seconds = float(self.cfg.cleanup_s)
+        self._log(
+            "cleaning",
+            "action",
+            f"Cleaning the e-nose for {seconds:g} s now that the cup is clear of the {bound['name']}. The arm stays still.",
+        )
+        return self._odor_stage("cleanup", seconds, bound, save=False)
+
+    def _odor_stage(self, stage: str, seconds: float, bound: dict, save: bool) -> str:
+        """Baseline, sample, or cleanup. None of these command a joint."""
+        live_tcp = self.enose.mode == "hardware" and self.enose.uses_tcp()
+        triggered = None
+        if live_tcp:
+            triggered = self.enose.begin_stage(stage, seconds, bound["name"], self._cancel)
+            if triggered.get("ok"):
+                self._log(self.phase, "action", triggered["detail"])
+        if not self._dwell(seconds, stage):
+            if live_tcp:
+                self.enose.cancel_trigger()
+            self._log(self.phase, "error", "Stop cancelled the smell step. The arm stays where it is.")
+            return "stop"
+        if live_tcp:
+            if triggered and not triggered.get("ok"):
+                self._log(self.phase, "error", triggered.get("detail") or "The e-nose did not start.")
+                return "ok"
+            if self._cancel.is_set():
+                self.enose.cancel_trigger()
+                return "stop"
+            reading = self.enose.finish_trigger(self._cancel)
+            level = "observation" if reading.get("ok") else "error"
+            self._log(self.phase, level, reading.get("detail") or "The e-nose step ended.")
+            if save and reading.get("ok"):
+                self._save_smell(bound, reading)
+            return "ok"
+        if self._cancel.is_set():
             return "stop"
         if self.enose.mode == "unavailable":
             failed = self.enose.baseline(self._cancel, immediate=True)
-            self._log("sampling", "error", failed["detail"])
+            self._log(self.phase, "error", failed["detail"])
             return "ok"
-        stages = (
-            ("baseline", lambda: self.enose.baseline(self._cancel, immediate=True)),
-            ("sample", lambda: self.enose.sample(bound["object_id"], bound["name"], self._cancel, immediate=True)),
-            ("purge", lambda: self.enose.purge(self._cancel, immediate=True)),
-        )
-        for stage, read in stages:
-            if self._cancel.is_set():
-                return "stop"
-            reading = read()
-            if self._cancel.is_set():
-                return "stop"
-            level = "observation" if reading.get("ok") else "error"
-            message = reading["detail"]
-            if stage == "purge":
-                message = f"Purge after the {bound['name']}. {reading['detail']}"
-            self._log("sampling", level, message)
-            if stage == "sample" and reading.get("ok"):
-                self._save_smell(bound, reading)
-            if not reading.get("ok"):
-                if stage != "purge" and self.enose.mode != "unavailable":
-                    purge = self.enose.purge(self._cancel)
-                    self._log("sampling", "error" if not purge.get("ok") else "observation", purge["detail"])
-                return "fail" if stage == "purge" else "ok"
+        if stage == "baseline":
+            reading = self.enose.baseline(self._cancel, immediate=True)
+        elif stage == "sample":
+            reading = self.enose.sample(bound["object_id"], bound["name"], self._cancel, immediate=True)
+        else:
+            reading = self.enose.purge(self._cancel, immediate=True)
+        if self._cancel.is_set():
+            return "stop"
+        level = "observation" if reading.get("ok") else "error"
+        message = reading["detail"]
+        if stage == "cleanup":
+            message = f"Purge after the {bound['name']}. {reading['detail']}"
+        self._log(self.phase, level, message)
+        if save and reading.get("ok"):
+            self._save_smell(bound, reading)
+        if not reading.get("ok") and stage == "cleanup":
+            return "fail"
         return "ok"
 
     def _ask_contents(self, selected: dict) -> bool:
@@ -989,23 +1039,31 @@ class Mission:
             return "abort"
         return "ok"
 
-    def _hold(self) -> bool:
-        """Cover dwell. The motion controller owns the timer, and Stop ends it."""
-        total = max(0.0, float(self.cfg.sample_hold_s))
-        simulated = self.enose.mode == "mock" or self.motion.mode != "armed"
+    def _dwell(self, seconds: float, stage: str) -> bool:
+        """Smell-step dwell. The arm is not commanded. Stop ends the timer."""
+        total = max(0.0, float(seconds))
+        live_tcp = self.enose.mode == "hardware" and self.enose.uses_tcp()
+        simulated = not live_tcp and (self.enose.mode == "mock" or self.motion.mode != "armed")
+        names = {
+            "baseline": ("Simulated baseline", "Baseline"),
+            "sample": ("Simulated sampling", "Sampling"),
+            "cleanup": ("Simulated cleanup", "Cleaning"),
+        }
+        simulated_label, live_label = names[stage]
+        label = simulated_label if simulated else live_label
 
         def tick(remaining: float) -> None:
             shown = int(math.ceil(remaining - 1e-9))
             with self._lock:
                 self.hold_total_s = total
                 self.hold_remaining_s = shown
-                self.hold_label = "Simulated sampling" if simulated else "Sampling"
+                self.hold_label = label
             self._touch()
 
         with self._lock:
             self.hold_total_s = total
             self.hold_remaining_s = int(math.ceil(total - 1e-9)) if total else 0
-            self.hold_label = "Simulated sampling" if simulated else "Sampling"
+            self.hold_label = label
         self._touch()
         finished = self.motion.wait_still(total, tick)
         with self._lock:
@@ -1225,10 +1283,12 @@ class Mission:
             "inspect": "scanning",
             "report_scene": "scanning",
             "locate": "target_found",
+            "baseline_odor": "baselining",
             "approach": "approaching",
             "align": "aligning",
             "lower": "lowering",
             "sample_odor": "sampling",
+            "cleanup_odor": "cleaning",
             "raise": "retracting",
             "tilt": "retracting",
             "park": "complete",

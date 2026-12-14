@@ -14,6 +14,8 @@ def fast_config() -> Config:
     cfg.sim_joint_s = 0.01
     cfg.enose_step_s = 0.01
     cfg.sample_hold_s = 0.01
+    cfg.baseline_s = 0.01
+    cfg.cleanup_s = 0.01
     cfg.motion_timeout_s = 2
     cfg.llm_enabled = False
     cfg.vlm_enabled = False
@@ -347,11 +349,13 @@ def test_plan_pick_smell_and_ambiguous_orange():
             "scan",
             "inspect",
             "locate",
+            "baseline_odor",
             "approach",
             "align",
             "lower",
             "sample_odor",
             "raise",
+            "cleanup_odor",
             "tilt",
             "park",
         ]
@@ -1031,11 +1035,13 @@ def test_the_local_model_can_choose_the_bottle_the_camera_named(monkeypatch):
         "scan",
         "inspect",
         "locate",
+        "baseline_odor",
         "approach",
         "align",
         "lower",
         "sample_odor",
         "raise",
+        "cleanup_odor",
         "tilt",
         "park",
     ]
@@ -1144,11 +1150,13 @@ def test_an_echoed_reply_that_names_the_bottle_becomes_a_pick(monkeypatch):
         "scan",
         "inspect",
         "locate",
+        "baseline_odor",
         "approach",
         "align",
         "lower",
         "sample_odor",
         "raise",
+        "cleanup_odor",
         "tilt",
         "park",
     ]
@@ -1188,11 +1196,13 @@ def test_the_model_can_name_the_bottle_and_its_steps_are_ignored(monkeypatch):
         "scan",
         "inspect",
         "locate",
+        "baseline_odor",
         "approach",
         "align",
         "lower",
         "sample_odor",
         "raise",
+        "cleanup_odor",
         "tilt",
         "park",
     ]

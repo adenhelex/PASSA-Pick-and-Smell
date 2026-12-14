@@ -22,6 +22,10 @@ execution:
   lift_segments: 3
   # Seconds the cover stays still over the object after the rim reaches the covering pose.
   sample_hold_s: 10
+  # Clean-air reading before the arm moves in, and purge after the cup is already clear.
+  # These waits do not change the joint path.
+  baseline_s: 4
+  cleanup_s: 4
   enose_step_s: 0.35
 
 serial:
@@ -58,9 +62,11 @@ vlm:
 
 enose:
   # mock labels every reading. unavailable reports that sampling could not be performed.
-  # hardware calls {base_url}/baseline, /sample, and /purge.
+  # hardware with tcp://host:port runs baseline before the arm moves in, "trigger"
+  # during the same cover hold, then cleanup after the cup is clear. Each stage
+  # reads DONE R0–R7. An http:// address still calls /baseline, /sample, and /purge.
   mode: mock # mock | hardware | unavailable
-  base_url: "http://127.0.0.1:8090"
+  base_url: "tcp://127.0.0.1:8091"
   timeout_s: 4
 
 database:
